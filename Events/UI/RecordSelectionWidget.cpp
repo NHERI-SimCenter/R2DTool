@@ -103,8 +103,34 @@ RecordSelectionWidget::RecordSelectionWidget(RecordSelectionConfig& selectionCon
 }
 
 
-bool RecordSelectionWidget::inputFromJSON(QJsonObject& /*obj*/)
+bool RecordSelectionWidget::inputFromJSON(QJsonObject& obj)
 {
+    // a missing key leaves its input unchanged, a key with the wrong type or value is an error
+    if (obj.contains("Database")){
+        if (!obj["Database"].isString() || m_dbBox->findText(obj["Database"].toString()) == -1){
+            this->errorMessage("Record Selection: unknown \"Database\" " + obj["Database"].toVariant().toString());
+            return false;
+        }
+        m_dbBox->inputFromJSON(obj);
+    }
+
+    if (obj.contains("NumberPerSite") && !obj["NumberPerSite"].isDouble()){
+        this->errorMessage("Record Selection: \"NumberPerSite\" is not a number");
+        return false;
+    }
+    numGMLineEdit->inputFromJSON(obj);
+
+    if (obj.contains("ScalingFactor")){
+        QJsonObject scalingObj = obj["ScalingFactor"].toObject();
+        if (!obj["ScalingFactor"].isObject()
+            || (scalingObj.contains("Minimum") && !scalingObj["Minimum"].isDouble())
+            || (scalingObj.contains("Maximum") && !scalingObj["Maximum"].isDouble())){
+            this->errorMessage("Record Selection: \"ScalingFactor\" needs to be a JSON object with \"Minimum\" and \"Maximum\" numbers");
+            return false;
+        }
+        scalingMin->inputFromJSON(scalingObj);
+        scalingMax->inputFromJSON(scalingObj);
+    }
 
     return true;
 }
@@ -112,10 +138,8 @@ bool RecordSelectionWidget::inputFromJSON(QJsonObject& /*obj*/)
 
 bool RecordSelectionWidget::outputToJSON(QJsonObject& obj)
 {
-    if (m_dbBox->currentIndex() == 0)
-        obj[m_dbBox->getKey()]="";
-    else
-        m_dbBox->outputToJSON(obj);
+    // "None" (no ground motion selection) or the database name, backend accepts "None" or ""
+    m_dbBox->outputToJSON(obj);
 
     numGMLineEdit->outputToJSON(obj);
 
