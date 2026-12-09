@@ -88,8 +88,31 @@ UCERF2Widget::UCERF2Widget(QWidget *parent) : SimCenterAppWidget(parent)
 }
 
 
-bool UCERF2Widget::inputFromJSON(QJsonObject& /*obj*/)
+bool UCERF2Widget::inputFromJSON(QJsonObject& jsonObject)
 {
+    if (jsonObject.contains("ModelParameters") && !jsonObject["ModelParameters"].isObject()){
+        this->errorMessage("Earthquake Rupture: \"ModelParameters\" is not a JSON object");
+        return false;
+    }
+    QJsonObject obj = jsonObject["ModelParameters"].toObject();
+
+    // check the input before changing anything, a missing key leaves its input unchanged
+    QString badKey;
+    for (SC_ComboBox* combo : {floaterTypeCombo, backgroundSeisCombo, backgroundSeisTypeCombo, probabilityModelCombo})
+        if (obj.contains(combo->getKey()) && combo->findText(obj[combo->getKey()].toString()) == -1)
+            badKey = combo->getKey();
+    for (SC_DoubleLineEdit* lineEdit : {rupOffstLE})
+        if (obj.contains(lineEdit->getKey()) && !obj[lineEdit->getKey()].isDouble())
+            badKey = lineEdit->getKey();
+    if (!badKey.isEmpty()){
+        this->errorMessage("Earthquake Rupture: invalid \"" + badKey + "\" " + obj[badKey].toVariant().toString());
+        return false;
+    }
+    floaterTypeCombo->inputFromJSON(obj);
+    backgroundSeisCombo->inputFromJSON(obj);
+    backgroundSeisTypeCombo->inputFromJSON(obj);
+    probabilityModelCombo->inputFromJSON(obj);
+    rupOffstLE->inputFromJSON(obj);
 
     return true;
 }

@@ -77,8 +77,27 @@ MeanUCERFPoissonWidget::MeanUCERFPoissonWidget(QWidget *parent) : SimCenterAppWi
 }
 
 
-bool MeanUCERFPoissonWidget::inputFromJSON(QJsonObject& /*obj*/)
+bool MeanUCERFPoissonWidget::inputFromJSON(QJsonObject& obj)
 {
+    // check the input before changing anything, a missing key leaves its input unchanged
+    QString badKey;
+    for (SC_ComboBox* combo : {backgroundSeisCombo, backgroundSeisTypeCombo})
+        if (obj.contains(combo->getKey()) && combo->findText(obj[combo->getKey()].toString()) == -1)
+            badKey = combo->getKey();
+    for (SC_DoubleLineEdit* lineEdit : {AleatoryMagStdDevLE})
+        if (obj.contains(lineEdit->getKey()) && !obj[lineEdit->getKey()].isDouble())
+            badKey = lineEdit->getKey();
+    for (SC_CheckBox* checkBox : {applyAfterShockCB})
+        if (obj.contains(checkBox->getKey()) && !obj[checkBox->getKey()].isBool())
+            badKey = checkBox->getKey();
+    if (!badKey.isEmpty()){
+        this->errorMessage("Earthquake Rupture: invalid \"" + badKey + "\" " + obj[badKey].toVariant().toString());
+        return false;
+    }
+    backgroundSeisCombo->inputFromJSON(obj);
+    backgroundSeisTypeCombo->inputFromJSON(obj);
+    AleatoryMagStdDevLE->inputFromJSON(obj);
+    applyAfterShockCB->inputFromJSON(obj);
 
     return true;
 }

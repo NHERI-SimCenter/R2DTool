@@ -59,9 +59,19 @@ MeanUCERFWidget::MeanUCERFWidget(QString jsonKey, QWidget *parent) : SimCenterAp
 }
 
 
-bool MeanUCERFWidget::inputFromJSON(QJsonObject& /*obj*/)
+bool MeanUCERFWidget::inputFromJSON(QJsonObject& obj)
 {
-    return true;
+    if (obj.contains(jsonKey) && !obj[jsonKey].isObject()){
+        this->errorMessage("Earthquake Rupture: \"" + jsonKey + "\" is not a JSON object");
+        return false;
+    }
+    QJsonValue preset = obj[jsonKey].toObject()["preset"];
+    if (!preset.isUndefined() && !this->selectComponent(preset.toString())){
+        this->errorMessage("Earthquake Rupture: unknown Mean UCERF3 \"preset\" " + preset.toVariant().toString());
+        return false;
+    }
+
+    return SimCenterAppSelection::inputFromJSON(obj);
 }
 
 

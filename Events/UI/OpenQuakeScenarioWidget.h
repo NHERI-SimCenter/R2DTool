@@ -58,7 +58,9 @@ public:
 
     OpenQuakeScenario* getRuptureSource() const;
     bool outputToJSON(QJsonObject &jsonObject);
+    bool inputFromJSON(QJsonObject &jsonObject);
     QString getRupFile();
+    void setRupFile(QString dirPath);
 
 signals:
 
@@ -84,7 +86,6 @@ private:
     QString oq_version = "3.17.1";
 
     void setupConnections();
-    void setRupFile(QString dirPath);
 
 };
 

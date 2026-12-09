@@ -107,8 +107,33 @@ bool RuptureWidget::outputToJSON(QJsonObject &jsonObject)
 }
 
 
-bool RuptureWidget::inputFromJSON(QJsonObject &/*jsonObject*/)
+bool RuptureWidget::inputFromJSON(QJsonObject &jsonObject)
 {
+    QJsonObject obj = jsonObject[jsonKey].toObject();
+
+    // each model's outputToJSON writes its name (the widget objectName) as "Model"
+    QString model = obj["Model"].toString();
+    if (model != ucerfWidget->objectName() && model != meanUcerfWidget->objectName()){
+        this->errorMessage("Earthquake Rupture: unknown OpenSHA ERF \"Model\" " + obj["Model"].toVariant().toString());
+        return false;
+    }
+
+    // check the input before changing anything, a missing key leaves its input unchanged
+    QString badKey;
+    for (SC_DoubleLineEdit* lineEdit : {maxDistLE, maxMagLE, minMagLE})
+        if (obj.contains(lineEdit->getKey()) && !obj[lineEdit->getKey()].isDouble())
+            badKey = lineEdit->getKey();
+    if (!badKey.isEmpty()){
+        this->errorMessage("Earthquake Rupture: invalid \"" + badKey + "\" " + obj[badKey].toVariant().toString());
+        return false;
+    }
+    this->selectComponent(model);
+    if (!SimCenterAppSelection::inputFromJSON(jsonObject))
+        return false;
+    maxDistLE->inputFromJSON(obj);
+    maxMagLE->inputFromJSON(obj);
+    minMagLE->inputFromJSON(obj);
+
     return true;
 }
 

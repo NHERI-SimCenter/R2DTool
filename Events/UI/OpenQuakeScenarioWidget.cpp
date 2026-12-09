@@ -247,3 +247,39 @@ bool OpenQuakeScenarioWidget::outputToJSON(QJsonObject &jsonObject){
 }
 
 
+bool OpenQuakeScenarioWidget::inputFromJSON(QJsonObject &jsonObject)
+{
+    // outputToJSON writes only the source file name, the file itself is set from the full path the tool file keeps
+    QJsonObject obj = jsonObject["EqRupture"].toObject();
+
+    // a number within the spin box range, a missing key leaves its input unchanged
+    auto isValid = [](QJsonObject& obj, const QString& key, QDoubleSpinBox* box) -> bool {
+        if (!obj.contains(key))
+            return true;
+        return obj[key].isDouble() && obj[key].toDouble() >= box->minimum() && obj[key].toDouble() <= box->maximum();
+    };
+    auto setValue = [](QJsonObject& obj, const QString& key, QDoubleSpinBox* box) {
+        if (obj.contains(key))
+            box->setValue(obj[key].toDouble());
+    };
+    if (!isValid(obj, "rupture_mesh_spacing", m_rupMeshBox) || !isValid(obj, "area_source_discretization", m_areaMeshBox)){
+        this->errorMessage("Earthquake Rupture: OpenQuake rupture_mesh_spacing and area_source_discretization need to be numbers within the ranges of their inputs");
+        return false;
+    }
+    QString badKey;
+    for (SC_DoubleLineEdit* lineEdit : {minMagLE, maxMagLE, mdfBinLE})
+        if (obj.contains(lineEdit->getKey()) && !obj[lineEdit->getKey()].isDouble())
+            badKey = lineEdit->getKey();
+    if (!badKey.isEmpty()){
+        this->errorMessage("Earthquake Rupture: invalid \"" + badKey + "\" " + obj[badKey].toVariant().toString());
+        return false;
+    }
+    minMagLE->inputFromJSON(obj);
+    maxMagLE->inputFromJSON(obj);
+    mdfBinLE->inputFromJSON(obj);
+    setValue(obj, "rupture_mesh_spacing", m_rupMeshBox);
+    setValue(obj, "area_source_discretization", m_areaMeshBox);
+
+    return true;
+}
+

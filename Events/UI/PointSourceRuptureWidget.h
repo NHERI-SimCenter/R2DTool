@@ -51,6 +51,7 @@ public:
 
     void setLocation(const double latitude, const double longitude);
     bool outputToJSON(QJsonObject &jsonObject);
+    bool inputFromJSON(QJsonObject &jsonObject);
     PointSourceRupture* getRuptureSource() const;
 
 private:

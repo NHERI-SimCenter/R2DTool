@@ -109,8 +109,32 @@ MeanUCERFFM3Widget::MeanUCERFFM3Widget(QWidget *parent) : SimCenterAppWidget(par
 }
 
 
-bool MeanUCERFFM3Widget::inputFromJSON(QJsonObject& /*obj*/)
+bool MeanUCERFFM3Widget::inputFromJSON(QJsonObject& obj)
 {
+    // check the input before changing anything, a missing key leaves its input unchanged
+    QString badKey;
+    for (SC_ComboBox* combo : {backgroundSeisCombo, backgroundSeisTypeCombo, probabilityModelCombo, aperiodicityModelCombo, bptAvgTypeCombo})
+        if (obj.contains(combo->getKey()) && combo->findText(obj[combo->getKey()].toString()) == -1)
+            badKey = combo->getKey();
+    for (SC_DoubleLineEdit* lineEdit : {AleatoryMagStdDevLE, faultGridSpacingLE, historicOpenIntLE})
+        if (obj.contains(lineEdit->getKey()) && !obj[lineEdit->getKey()].isDouble())
+            badKey = lineEdit->getKey();
+    for (SC_CheckBox* checkBox : {applyAfterShockCB})
+        if (obj.contains(checkBox->getKey()) && !obj[checkBox->getKey()].isBool())
+            badKey = checkBox->getKey();
+    if (!badKey.isEmpty()){
+        this->errorMessage("Earthquake Rupture: invalid \"" + badKey + "\" " + obj[badKey].toVariant().toString());
+        return false;
+    }
+    backgroundSeisCombo->inputFromJSON(obj);
+    backgroundSeisTypeCombo->inputFromJSON(obj);
+    probabilityModelCombo->inputFromJSON(obj);
+    aperiodicityModelCombo->inputFromJSON(obj);
+    bptAvgTypeCombo->inputFromJSON(obj);
+    AleatoryMagStdDevLE->inputFromJSON(obj);
+    faultGridSpacingLE->inputFromJSON(obj);
+    historicOpenIntLE->inputFromJSON(obj);
+    applyAfterShockCB->inputFromJSON(obj);
 
     return true;
 }

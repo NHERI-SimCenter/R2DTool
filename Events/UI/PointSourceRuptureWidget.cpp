@@ -209,3 +209,40 @@ bool PointSourceRuptureWidget::outputToJSON(QJsonObject &jsonObject)
     jsonObject.insert("EqRupture", EqRupture);
     return true;
 }
+
+
+bool PointSourceRuptureWidget::inputFromJSON(QJsonObject &jsonObject)
+{
+    QJsonObject EqRupture = jsonObject["EqRupture"].toObject();
+    if (EqRupture.contains("Location") && !EqRupture["Location"].isObject()){
+        this->errorMessage("Earthquake Rupture: point source \"Location\" is not a JSON object");
+        return false;
+    }
+    QJsonObject location = EqRupture["Location"].toObject();
+
+    // a number within the spin box range, a missing key leaves its input unchanged
+    auto isValid = [](QJsonObject& obj, const QString& key, QDoubleSpinBox* box) -> bool {
+        if (!obj.contains(key))
+            return true;
+        return obj[key].isDouble() && obj[key].toDouble() >= box->minimum() && obj[key].toDouble() <= box->maximum();
+    };
+    auto setValue = [](QJsonObject& obj, const QString& key, QDoubleSpinBox* box) {
+        if (obj.contains(key))
+            box->setValue(obj[key].toDouble());
+    };
+    if (!isValid(EqRupture, "Magnitude", m_magnitudeBox) || !isValid(EqRupture, "AverageDip", m_dipBox)
+        || !isValid(EqRupture, "AverageRake", m_rakeBox) || !isValid(location, "Depth", m_depthBox)
+        || !isValid(location, "Latitude", m_latitudeBox) || !isValid(location, "Longitude", m_longitudeBox)){
+        this->errorMessage("Earthquake Rupture: point source Magnitude, AverageDip, AverageRake and Location Depth, Latitude & Longitude need to be numbers within the ranges of their inputs");
+        return false;
+    }
+
+    setValue(EqRupture, "Magnitude", m_magnitudeBox);
+    setValue(EqRupture, "AverageDip", m_dipBox);
+    setValue(EqRupture, "AverageRake", m_rakeBox);
+    setValue(location, "Depth", m_depthBox);
+    setValue(location, "Latitude", m_latitudeBox);
+    setValue(location, "Longitude", m_longitudeBox);
+
+    return true;
+}

@@ -65,6 +65,10 @@ public:
 
     bool outputToJSON(QJsonObject& obj);
     bool inputFromJSON(QJsonObject& obj);
+
+    // full path of the OpenQuake source file, outputToJSON writes only its name; empty if OpenQuake is not selected
+    QString getOpenQuakeSourceFile(void);
+    void setOpenQuakeSourceFile(const QString& path);
     void clear(void);
 
     RuptureWidget *ruptureWidget() const;

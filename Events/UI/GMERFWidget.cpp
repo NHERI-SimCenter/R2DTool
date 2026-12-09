@@ -80,22 +80,52 @@ GMERFWidget::GMERFWidget(QGISVisualizationWidget* visWidget, GmAppConfig* appCon
     //    theStackedWidget->addWidget(oqcpWidget);
     //    theStackedWidget->addWidget(hoWidget);
 
+    // placed by the ToolDialog in the bottom button row (see GMWidget::getToolButtons)
     forecastRupScenButton = new QPushButton("Forecast Rupture Scenarios");
 
     auto mapView = theVisualizationWidget->getMapViewWidget("RuptureScenarioView");
     mapViewSubWidget = std::unique_ptr<SimCenterMapcanvasWidget>(mapView);
 
     auto* earthquakeLayout = qobject_cast<QVBoxLayout*>(this->layout());
-    earthquakeLayout->addWidget(forecastRupScenButton);
     earthquakeLayout->addWidget(mapViewSubWidget.get());
 
 }
 
 
-bool GMERFWidget::inputFromJSON(QJsonObject& /*obj*/)
+bool GMERFWidget::inputFromJSON(QJsonObject& obj)
 {
+    // a missing object leaves the rupture unchanged
+    if (!obj.contains(jsonKey))
+        return true;
+    if (!obj[jsonKey].isObject() || !obj[jsonKey].toObject()["EqRupture"].isObject()){
+        this->errorMessage("Earthquake Rupture: \"" + jsonKey + "\" needs to be a JSON object with an \"EqRupture\" object");
+        return false;
+    }
 
-    return true;
+    // each rupture widget's outputToJSON writes its EqRupture "Type"
+    const QMap<QString, QString> types = {{"ERF", "OpenSHA ERF"}, {"PointSource", "Point Source"}, {"oqSourceXML", "OpenQuake ERF"}};
+    QJsonValue type = obj[jsonKey].toObject()["EqRupture"].toObject()["Type"];
+    if (!types.contains(type.toString())){
+        this->errorMessage("Earthquake Rupture: unknown EqRupture \"Type\" " + type.toVariant().toString());
+        return false;
+    }
+    this->selectComponent(types[type.toString()]);
+
+    return SimCenterAppSelection::inputFromJSON(obj);
+}
+
+
+QString GMERFWidget::getOpenQuakeSourceFile(void)
+{
+    if (this->getCurrentSelection() != oqsbWidget)
+        return QString();
+    return oqsbWidget->getRupFile();
+}
+
+
+void GMERFWidget::setOpenQuakeSourceFile(const QString& path)
+{
+    oqsbWidget->setRupFile(path);
 }
 
 
