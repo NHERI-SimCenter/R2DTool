@@ -68,6 +68,7 @@ class GroundFailureWidget;
 class QPushButton;
 class QStatusBar;
 class QTabWidget;
+class QLineEdit;
 
 class GMWidget : public SimCenterAppWidget
 {
@@ -147,6 +148,9 @@ private:
     // the Sites part of a saved tool file, mirror of saveToolFile
     bool inputSiteFromJSON(QJsonObject& siteObj);
 
+    // work directory of the runs, its Input & Output folders are set from it; false if it can not be used
+    bool setWorkDirectory(const QString& dir);
+
     QVector<QStringList> getSiteGridData(void);
     QVector<QStringList> getSingleLocationGridData(void);
 
@@ -165,6 +169,7 @@ private:
 
     QPushButton* m_runButton = nullptr;
     QPushButton* m_loadButton = nullptr;
+    QLineEdit* m_workDirLineEdit = nullptr;
     QPushButton* m_saveButton = nullptr;
     //QPushButton* m_settingButton;
     GmAppConfig* m_appConfig = nullptr;

@@ -77,6 +77,8 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QGroupBox>
+#include <QLineEdit>
 #include <QJsonDocument>
 #include <QMessageBox>
 #include <QFileInfo>
@@ -162,6 +164,26 @@ GMWidget::GMWidget(QGISVisualizationWidget* visWidget, QWidget *parent) : SimCen
     QVBoxLayout *imLayout=new QVBoxLayout();
     imLayout->addWidget(m_selectionWidget);
 //    imLayout->addWidget(m_eventGMDir);
+
+    // work directory, the runs create (and empty) its Input & Output folders
+    QGroupBox* workDirGroupBox = new QGroupBox(tr("Work Directory"));
+    QHBoxLayout* workDirLayout = new QHBoxLayout(workDirGroupBox);
+    m_workDirLineEdit = new QLineEdit(m_appConfig->getWorkDirectoryPath());
+    m_workDirLineEdit->setToolTip(tr("Directory the forecast and hazard simulation run in, its Input and Output folders are emptied for each forecast"));
+    QPushButton* workDirButton = new QPushButton(tr("Browse"));
+    workDirLayout->addWidget(m_workDirLineEdit);
+    workDirLayout->addWidget(workDirButton);
+    imLayout->addWidget(workDirGroupBox);
+
+    connect(workDirButton, &QPushButton::clicked, this, [this]() {
+        QString dir = QFileDialog::getExistingDirectory(this, tr("Select Work Directory"), m_workDirLineEdit->text());
+        if (!dir.isEmpty())
+            this->setWorkDirectory(dir);
+    });
+    connect(m_workDirLineEdit, &QLineEdit::editingFinished, this, [this]() {
+        this->setWorkDirectory(m_workDirLineEdit->text());
+    });
+    connect(m_appConfig, &GmAppConfig::workingDirectoryPathChanged, m_workDirLineEdit, &QLineEdit::setText);
     imLayout->addStretch();
     
     imWidget->setLayout(imLayout);
@@ -392,6 +414,94 @@ void GMWidget::initAppConfig()
         m_eventGMDir->setMotionDir(motionFolder);
     }
 
+}
+
+
+// copy the files and folders in source into dest, files already in dest with the same name are replaced, other files are left
+static bool copyDirectory(const QString& source, const QString& dest)
+{
+    QDir sourceDir(source);
+    if (!sourceDir.exists())
+        return true;
+
+    // dest inside source would copy forever
+    QString sourcePath = QFileInfo(source).canonicalFilePath() + "/";
+    QString destPath = QFileInfo(dest).absoluteFilePath() + "/";
+    if (destPath.startsWith(sourcePath) || !QDir().mkpath(dest))
+        return false;
+
+    for (const QFileInfo& entry : sourceDir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot))
+    {
+        QString destEntry = dest + QDir::separator() + entry.fileName();
+        if (entry.isDir())
+        {
+            if (!copyDirectory(entry.absoluteFilePath(), destEntry))
+                return false;
+        }
+        else
+        {
+            if (QFile::exists(destEntry))
+                QFile::remove(destEntry);
+            if (!QFile::copy(entry.absoluteFilePath(), destEntry))
+                return false;
+        }
+    }
+    return true;
+}
+
+
+bool GMWidget::setWorkDirectory(const QString& dir)
+{
+    QString currentDir = m_appConfig->getWorkDirectoryPath();
+    QString workDir = QDir::cleanPath(dir.trimmed());
+
+    if (workDir == currentDir)
+        return true;
+
+    if (hazardRunning)
+    {
+        this->errorMessage("Earthquake Event Generation - the work directory can not be changed while the hazard simulation is running");
+        m_workDirLineEdit->setText(currentDir);
+        return false;
+    }
+
+    if (workDir.isEmpty() || !QDir().mkpath(workDir))
+    {
+        this->errorMessage("Earthquake Event Generation - could not create the work directory " + dir);
+        m_workDirLineEdit->setText(currentDir);
+        return false;
+    }
+
+    QString previousInputDir = m_appConfig->getInputDirectoryPath();
+    QString previousOutputDir = m_appConfig->getOutputDirectoryPath();
+    QString inputDir = workDir + QDir::separator() + "Input";
+    QString outputDir = workDir + QDir::separator() + "Output";
+
+    m_appConfig->setWorkDirectoryPath(workDir);
+    m_appConfig->setInputFilePath(inputDir);
+    m_appConfig->setOutputFilePath(outputDir);
+    eventPath = outputDir + QDir::separator() + "EventGrid.csv";
+    motionFolder = outputDir;
+
+    // the forecast results are in the previous work directory, copy them so the
+    // forecast does not need to be run again
+    if (forecastComplete)
+    {
+        bool copied = copyDirectory(previousInputDir, inputDir) && copyDirectory(previousOutputDir, outputDir);
+        if (copied)
+        {
+            this->statusMessage("Earthquake Event Generation - forecast results copied from " + previousInputDir + " and " + previousOutputDir);
+        }
+        else
+        {
+            this->setForecastComplete(false);
+            scenarioSelectWidget->clear();
+            this->errorMessage("Earthquake Event Generation - could not copy the forecast results to the new work directory, run Forecast Rupture Scenarios again (or Load a saved file)");
+        }
+    }
+
+    this->statusMessage("Earthquake Event Generation - work directory: " + workDir);
+    return true;
 }
 
 
@@ -695,6 +805,7 @@ void GMWidget::saveToolFile(void)
 
     QJsonObject jsonObj;
     jsonObj["Tool"] = "Earthquake Event Generation";
+    jsonObj["WorkDirectory"] = m_appConfig->getWorkDirectoryPath();
 
     auto pathToInputDir = m_appConfig->getInputDirectoryPath() + QDir::separator();
     auto pathToOutputDir = m_appConfig->getOutputDirectoryPath() + QDir::separator();
@@ -786,6 +897,16 @@ void GMWidget::loadToolFile(void)
         if (!jsonObj[section].isObject())
         {
             this->errorMessage("Earthquake Event Generation - " + fileName + " has no \"" + section + "\" object");
+            return;
+        }
+    }
+
+    // the work directory first, the forecast results are restored into it
+    if (jsonObj.contains("WorkDirectory"))
+    {
+        if (!jsonObj["WorkDirectory"].isString() || !this->setWorkDirectory(jsonObj["WorkDirectory"].toString()))
+        {
+            this->errorMessage("Earthquake Event Generation - loading " + fileName + " stopped, invalid \"WorkDirectory\"");
             return;
         }
     }
