@@ -56,9 +56,27 @@ HazardCurveInputWidget::HazardCurveInputWidget(QString jsonKey,QWidget *parent) 
 }
 
 
-bool HazardCurveInputWidget::inputFromJSON(QJsonObject& /*obj*/)
+bool HazardCurveInputWidget::inputFromJSON(QJsonObject& obj)
 {
-    return true;
+    // outputToJSON writes "Inferred_sourceFile", a user-defined file (with its "HazardCurveInputPath")
+    // or the NSHM model, a missing key leaves the selection unchanged
+    if (!obj.contains("HazardCurveInput"))
+        return true;
+    if (!obj["HazardCurveInput"].isString()){
+        this->errorMessage("Scenario Selection: \"HazardCurveInput\" is not a string");
+        return false;
+    }
+
+    if (obj["HazardCurveInput"].toString() == "Inferred_sourceFile"){
+        this->selectComponent("Inferred");
+        return true;
+    }
+    if (obj.contains("HazardCurveInputPath")){
+        this->selectComponent("User-defined");
+        return userDefHaz->inputFromJSON(obj);
+    }
+    this->selectComponent("National Seismic Hazard Map");
+    return nshmWidget->inputFromJSON(obj);
 }
 
 

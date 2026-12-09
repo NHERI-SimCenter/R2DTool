@@ -42,6 +42,8 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 #include "HazardConsistentScenarioWidget.h"
 
 #include <QVBoxLayout>
+#include <QJsonObject>
+#include <QMap>
 #include <QStackedWidget>
 #include <QComboBox>
 
@@ -58,13 +60,44 @@ ScenarioSelectionWidget::ScenarioSelectionWidget(QString jsonKey, GMERFWidget* g
     this->addComponent(specificScenarioWidget->objectName(),"Scenario-specific",specificScenarioWidget);
     this->addComponent(convenScenarioWidget->objectName(),"Conventional Monte Carlo",convenScenarioWidget);
     this->addComponent(hazConsistentScenarioWidget->objectName(),"Hazard Consistant Downsampling",hazConsistentScenarioWidget);
+
+    connect(this, &SimCenterAppSelection::selectionChangedSignal, this, &ScenarioSelectionWidget::runnableChanged);
+    connect(specificScenarioWidget, &SpecificScenarioWidget::selectionChanged, this, &ScenarioSelectionWidget::runnableChanged);
+}
+
+
+bool ScenarioSelectionWidget::isRunnable(void)
+{
+    if (this->getCurrentSelection() == specificScenarioWidget)
+        return specificScenarioWidget->hasSelection();
+
+    return true;
 }
 
 
 
-bool ScenarioSelectionWidget::inputFromJSON(QJsonObject& /*obj*/)
+bool ScenarioSelectionWidget::inputFromJSON(QJsonObject& obj)
 {
-    return true;
+    // a missing object leaves the selection unchanged
+    if (!obj.contains(jsonKey))
+        return true;
+    if (!obj[jsonKey].isObject()){
+        this->errorMessage("Scenario Selection: \"" + jsonKey + "\" is not a JSON object");
+        return false;
+    }
+
+    // each method's outputToJSON writes its "method" name
+    const QMap<QString, QString> methods = {{"ScenarioSpecific", specificScenarioWidget->objectName()},
+                                            {"MonteCarlo", convenScenarioWidget->objectName()},
+                                            {"Subsampling", hazConsistentScenarioWidget->objectName()}};
+    QString method = obj[jsonKey].toObject()["method"].toString();
+    if (!methods.contains(method)){
+        this->errorMessage("Scenario Selection: unknown \"method\" " + obj[jsonKey].toObject()["method"].toVariant().toString());
+        return false;
+    }
+    this->selectComponent(methods[method]);
+
+    return SimCenterAppSelection::inputFromJSON(obj);
 }
 
 void ScenarioSelectionWidget::clear(){

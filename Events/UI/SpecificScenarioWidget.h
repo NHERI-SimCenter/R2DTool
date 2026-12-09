@@ -61,6 +61,12 @@ public:
     bool inputFromJSON(QJsonObject& obj);
     void clear();
 
+    // both source & rupture index given, needed to run
+    bool hasSelection(void) const;
+
+signals:
+    void selectionChanged(void);
+
 public slots:
     bool LoadRupturesTable(QString pathToRuptureFile);
 

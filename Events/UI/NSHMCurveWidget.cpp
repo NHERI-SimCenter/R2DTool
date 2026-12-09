@@ -66,8 +66,13 @@ bool NSHMCurveWidget::outputToJSON(QJsonObject &jsonObject)
 }
 
 
-bool NSHMCurveWidget::inputFromJSON(QJsonObject &/*jsonObject*/)
+bool NSHMCurveWidget::inputFromJSON(QJsonObject &jsonObject)
 {
-    return true;
+    QString model = jsonObject[NSHMCombo->getKey()].toString();
+    if (NSHMCombo->findText(model) == -1){
+        this->errorMessage("Scenario Selection: unknown hazard curve input " + model);
+        return false;
+    }
+    return NSHMCombo->inputFromJSON(jsonObject);
 }
 

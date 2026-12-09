@@ -89,8 +89,16 @@ ConventionalScenarioWidget::ConventionalScenarioWidget(GMERFWidget* gmerf, QWidg
 }
 
 
-bool ConventionalScenarioWidget::inputFromJSON(QJsonObject& /*obj*/)
+bool ConventionalScenarioWidget::inputFromJSON(QJsonObject& obj)
 {
+    // a missing key leaves its input unchanged
+    if (obj.contains("RuptureFilter")){
+        if (!obj["RuptureFilter"].isString()){
+            this->errorMessage("Scenario Selection: \"RuptureFilter\" is not a string");
+            return false;
+        }
+        ruptureLineEdit->setText(obj["RuptureFilter"].toString());
+    }
 
     return true;
 }

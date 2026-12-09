@@ -137,8 +137,85 @@ HazardConsistentScenarioWidget::HazardConsistentScenarioWidget(QWidget *parent) 
 
 
 
-bool HazardConsistentScenarioWidget::inputFromJSON(QJsonObject& /*obj*/)
+bool HazardConsistentScenarioWidget::inputFromJSON(QJsonObject& obj)
 {
+    // a missing key leaves its input unchanged, a key with the wrong type or value is an error
+    if (!obj.contains("Parameters"))
+        return true;
+    if (!obj["Parameters"].isObject()){
+        this->errorMessage("Scenario Selection: \"Parameters\" is not a JSON object");
+        return false;
+    }
+    QJsonObject paramObj = obj["Parameters"].toObject();
+
+    auto inputCombo = [this, &paramObj](QComboBox* comboBox, const QString& key) -> bool {
+        if (!paramObj.contains(key))
+            return true;
+        if (!paramObj[key].isString() || comboBox->findText(paramObj[key].toString()) == -1){
+            this->errorMessage("Scenario Selection: unknown \"" + key + "\" " + paramObj[key].toVariant().toString());
+            return false;
+        }
+        comboBox->setCurrentText(paramObj[key].toString());
+        return true;
+    };
+    auto isNumber = [this, &paramObj](const QString& key) -> bool {
+        if (!paramObj.contains(key) || paramObj[key].isDouble())
+            return true;
+        this->errorMessage("Scenario Selection: \"" + key + "\" is not a number");
+        return false;
+    };
+    // a list of numbers, written back as the ", " separated text getRPArray and getDoubleArray read
+    auto numberList = [this, &paramObj](const QString& key, QString& text) -> bool {
+        if (!paramObj[key].isArray()){
+            this->errorMessage("Scenario Selection: \"" + key + "\" is not a list of numbers");
+            return false;
+        }
+        QStringList values;
+        for (auto&& it : paramObj[key].toArray()){
+            if (!it.isDouble()){
+                this->errorMessage("Scenario Selection: \"" + key + "\" is not a list of numbers");
+                return false;
+            }
+            values.append(QString::number(it.toDouble()));
+        }
+        text = values.join(", ");
+        return true;
+    };
+
+    if (!inputCombo(downSamplingCombo, downSamplingCombo->getKey()))
+        return false;
+
+    if (!hazCurveWidget->inputFromJSON(paramObj))
+        return false;
+
+    if (!inputCombo(IMT_Combo, "IntensityMeasure"))
+        return false;
+
+    if (!isNumber("Period"))
+        return false;
+    if (paramObj.contains("Period"))
+        PeriodEdit->setText(QString::number(paramObj["Period"].toDouble()));
+
+    if (!isNumber(scenarioSampleSizeLE->getKey()) || !isNumber(gmSampleSizeLE->getKey()))
+        return false;
+    scenarioSampleSizeLE->inputFromJSON(paramObj);
+    gmSampleSizeLE->inputFromJSON(paramObj);
+
+    if (paramObj.contains("ReturnPeriods")){
+        QString returnPeriods;
+        if (!numberList("ReturnPeriods", returnPeriods))
+            return false;
+        return_periods_lineEdit->setText(returnPeriods);
+    }
+
+    // written only for Wang et al. (2023), an empty list when not set
+    if (paramObj.contains("LassoTuningParameter")){
+        QString tuningParameters;
+        if (!numberList("LassoTuningParameter", tuningParameters))
+            return false;
+        setLassoTuning->setChecked(!tuningParameters.isEmpty());
+        lassoTuningParameterLE->setText(tuningParameters);
+    }
 
     return true;
 }

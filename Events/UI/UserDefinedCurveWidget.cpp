@@ -40,6 +40,8 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 #include "SC_FileEdit.h"
 
 #include <QGridLayout>
+#include <QFileInfo>
+#include <QJsonObject>
 #include <QLabel>
 
 UserDefinedCurveWidget::UserDefinedCurveWidget(QWidget *parent) : SimCenterAppWidget(parent)
@@ -63,8 +65,18 @@ bool UserDefinedCurveWidget::outputToJSON(QJsonObject &jsonObject)
 }
 
 
-bool UserDefinedCurveWidget::inputFromJSON(QJsonObject &/*jsonObject*/)
+bool UserDefinedCurveWidget::inputFromJSON(QJsonObject &jsonObject)
 {
+    if (!jsonObject["HazardCurveInputPath"].isString()){
+        this->errorMessage("Scenario Selection: \"HazardCurveInputPath\" is not a string");
+        return false;
+    }
+    userDefHazardLE->inputFromJSON(jsonObject);
+
+    // e.g. a file on another machine, keep the path and let the user know
+    if (!QFileInfo::exists(userDefHazardLE->getFilename()))
+        this->errorMessage("Scenario Selection: hazard curve file not found: " + userDefHazardLE->getFilename());
+
     return true;
 }
 

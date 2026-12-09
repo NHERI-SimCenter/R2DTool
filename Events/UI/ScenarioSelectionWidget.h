@@ -59,6 +59,12 @@ public:
     bool inputFromJSON(QJsonObject& obj);
     void clear();
 
+    // the selection can be run: scenario specific needs a source & rupture index
+    bool isRunnable(void);
+
+signals:
+    void runnableChanged(void);
+
 public slots:
 
 private:

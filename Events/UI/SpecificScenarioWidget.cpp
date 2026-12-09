@@ -40,6 +40,7 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 #include "SC_StringLineEdit.h"
 
 #include <QGridLayout>
+#include <QJsonObject>
 #include <QLabel>
 
 SpecificScenarioWidget::SpecificScenarioWidget(GMERFWidget* gmerf, QWidget *parent) : SimCenterAppWidget(parent)
@@ -64,6 +65,9 @@ SpecificScenarioWidget::SpecificScenarioWidget(GMERFWidget* gmerf, QWidget *pare
 //    mainLayout->setRowStretch(4,1);
     // If gmerf emit a rupture load done, load the rupture to the component table
     connect(gmerf, SIGNAL(ruptureFileReady(QString)), this, SLOT(LoadRupturesTable(QString)));
+
+    connect(sourceIDLE, &QLineEdit::textChanged, this, &SpecificScenarioWidget::selectionChanged);
+    connect(ruptureIDLE, &QLineEdit::textChanged, this, &SpecificScenarioWidget::selectionChanged);
 
     componentTableWidget->setSelectionBehavior(QAbstractItemView::SelectRows);
     componentTableWidget->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -103,8 +107,19 @@ SpecificScenarioWidget::SpecificScenarioWidget(GMERFWidget* gmerf, QWidget *pare
 }
 
 
-bool SpecificScenarioWidget::inputFromJSON(QJsonObject& /*obj*/)
+bool SpecificScenarioWidget::inputFromJSON(QJsonObject& obj)
 {
+    // a missing key leaves its input unchanged
+    const QList<QPair<QString, SC_StringLineEdit*>> lineEdits = {{"SourceIndex", sourceIDLE}, {"RuptureIndex", ruptureIDLE}};
+    for (auto&& [key, lineEdit] : lineEdits){
+        if (!obj.contains(key))
+            continue;
+        if (!obj[key].isString()){
+            this->errorMessage("Scenario Selection: \"" + key + "\" is not a string");
+            return false;
+        }
+        lineEdit->inputFromJSON(obj);
+    }
 
     return true;
 }
@@ -178,6 +193,12 @@ void SpecificScenarioWidget::clear(){
     sourceIDLE->clear();
     componentTableWidget->clear();
     componentTableWidget->hide();
+}
+
+
+bool SpecificScenarioWidget::hasSelection(void) const
+{
+    return !sourceIDLE->text().trimmed().isEmpty() && !ruptureIDLE->text().trimmed().isEmpty();
 }
 
 
