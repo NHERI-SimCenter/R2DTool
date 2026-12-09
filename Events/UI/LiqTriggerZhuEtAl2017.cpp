@@ -316,6 +316,66 @@ bool LiqTriggerZhuEtAl2017::outputToJSON(QJsonObject &jsonObject){
 }
 
 
+bool LiqTriggerZhuEtAl2017::inputFromJSON(QJsonObject &jsonObject){
+    // a missing key leaves its input unchanged, a key with the wrong type is an error
+    if (jsonObject.contains("Parameters") && !jsonObject["Parameters"].isObject()){
+        this->errorMessage("Liquefaction Triggering: \"Parameters\" is not a JSON object");
+        return false;
+    }
+    if (jsonObject.contains("Output") && !jsonObject["Output"].isArray()){
+        this->errorMessage("Liquefaction Triggering: \"Output\" is not a JSON array");
+        return false;
+    }
+    QJsonObject parameterObj = jsonObject["Parameters"].toObject();
+    // outputToJSON writes the combo text, or for the raster option the file path in its place
+    auto inputComboOrFile = [this, &parameterObj](SC_ComboBox* comboBox, int fileIndex, QString& filePath, QLineEdit* fileLineEdit) -> bool {
+        QString key = comboBox->getKey();
+        if (!parameterObj.contains(key))
+            return true;
+        if (!parameterObj[key].isString()){
+            this->errorMessage("Liquefaction Triggering: \"" + key + "\" is not a string");
+            return false;
+        }
+        QString value = parameterObj[key].toString();
+        if (comboBox->findText(value) != -1){
+            comboBox->inputFromJSON(parameterObj);
+        } else if (QFileInfo::exists(value)){
+            comboBox->setCurrentIndex(fileIndex);
+            filePath = value;
+            fileLineEdit->setText(filePath);
+        } else {
+            // e.g. a raster on another machine, leave this input as it is
+            this->errorMessage("Liquefaction Triggering: \"" + key + "\" file not found, input not changed: " + value);
+        }
+        return true;
+    };
+    if (!inputComboOrFile(DistWaterComboBox, 1, DistWaterFilePath, DistWaterFilenameLineEdit)
+        || !inputComboOrFile(DistCoastComboBox, 1, DistCoastFilePath, DistCoastFilenameLineEdit)
+        || !inputComboOrFile(DistRiverComboBox, 1, DistRiverFilePath, DistRiverFilenameLineEdit)
+        || !inputComboOrFile(GwDepthComboBox, 1, GwDepthFilePath, GwDepthFilenameLineEdit)
+        || !inputComboOrFile(PrecipitationComboBox, 1, PrecipitationFilePath, PrecipitationFilenameLineEdit))
+        return false;
+    if (parameterObj.contains("inputCRS")){
+        if (!parameterObj["inputCRS"].isString()){
+            this->errorMessage("Liquefaction Triggering: \"inputCRS\" is not a string");
+            return false;
+        }
+        QJsonObject crsObj;
+        crsObj["CRS"] = parameterObj["inputCRS"].toString();
+        QString errMsg;
+        if (!crsSelectorWidget->inputAppDataFromJSON(crsObj, errMsg))
+            this->errorMessage(errMsg);
+    }
+    if (jsonObject.contains("Output")){
+        QJsonArray outputArray = jsonObject["Output"].toArray();
+        for (auto it = outputSaveCheckBoxes.constBegin(); it != outputSaveCheckBoxes.constEnd(); ++it) {
+            it.value()->setChecked(outputArray.contains(it.key()));
+        }
+    }
+    return true;
+}
+
+
 void LiqTriggerZhuEtAl2017::setDefaultFilePath(){
 
     QString backendDataBasePath = QCoreApplication::applicationDirPath() + QDir::separator() + "Databases"+ QDir::separator() + "groundFailure";

@@ -283,6 +283,91 @@ bool LiqTriggerHazus2020::outputToJSON(QJsonObject &jsonObject){
 }
 
 
+bool LiqTriggerHazus2020::inputFromJSON(QJsonObject &jsonObject){
+    // a missing key leaves its input unchanged, a key with the wrong type is an error
+    if (jsonObject.contains("Parameters") && !jsonObject["Parameters"].isObject()){
+        this->errorMessage("Liquefaction Triggering: \"Parameters\" is not a JSON object");
+        return false;
+    }
+    if (jsonObject.contains("Output") && !jsonObject["Output"].isArray()){
+        this->errorMessage("Liquefaction Triggering: \"Output\" is not a JSON array");
+        return false;
+    }
+    QJsonObject parameterObj = jsonObject["Parameters"].toObject();
+    // outputToJSON writes the combo text, or for the raster option the file path in its place
+    auto inputComboOrFile = [this, &parameterObj](SC_ComboBox* comboBox, int fileIndex, QString& filePath, QLineEdit* fileLineEdit) -> bool {
+        QString key = comboBox->getKey();
+        if (!parameterObj.contains(key))
+            return true;
+        if (!parameterObj[key].isString()){
+            this->errorMessage("Liquefaction Triggering: \"" + key + "\" is not a string");
+            return false;
+        }
+        QString value = parameterObj[key].toString();
+        if (comboBox->findText(value) != -1){
+            comboBox->inputFromJSON(parameterObj);
+        } else if (QFileInfo::exists(value)){
+            comboBox->setCurrentIndex(fileIndex);
+            filePath = value;
+            fileLineEdit->setText(filePath);
+        } else {
+            // e.g. a raster on another machine, leave this input as it is
+            this->errorMessage("Liquefaction Triggering: \"" + key + "\" file not found, input not changed: " + value);
+        }
+        return true;
+    };
+    // a file path written under its own key
+    auto inputFile = [this, &parameterObj](const QString& key, QString& filePath, QLineEdit* fileLineEdit) -> bool {
+        if (!parameterObj.contains(key))
+            return true;
+        if (!parameterObj[key].isString()){
+            this->errorMessage("Liquefaction Triggering: \"" + key + "\" is not a string");
+            return false;
+        }
+        QString value = parameterObj[key].toString();
+        if (QFileInfo::exists(value)){
+            filePath = value;
+            fileLineEdit->setText(filePath);
+        } else {
+            this->errorMessage("Liquefaction Triggering: \"" + key + "\" file not found, input not changed: " + value);
+        }
+        return true;
+    };
+    GeoMapDefineMethodComboBox->inputFromJSON(parameterObj);
+    if (GeoMapDefineMethodComboBox->currentIndex()==1){
+        if (!inputFile("SusceptibilityFile", GeologicMapFilePath, GeologicMapFilenameLineEdit))
+            return false;
+        if (parameterObj.contains("SusceptibilityKey")){
+            if (!parameterObj["SusceptibilityKey"].isString()){
+                this->errorMessage("Liquefaction Triggering: \"SusceptibilityKey\" is not a string");
+                return false;
+            }
+            LiqSuscKeyLineEdit->setText(parameterObj["SusceptibilityKey"].toString());
+        }
+    }
+    if (!inputComboOrFile(GwDepthDefineMethodComboBox, 1, GwDepthFilePath, GwDepthFilenameLineEdit))
+        return false;
+    if (parameterObj.contains("inputCRS")){
+        if (!parameterObj["inputCRS"].isString()){
+            this->errorMessage("Liquefaction Triggering: \"inputCRS\" is not a string");
+            return false;
+        }
+        QJsonObject crsObj;
+        crsObj["CRS"] = parameterObj["inputCRS"].toString();
+        QString errMsg;
+        if (!crsSelectorWidget->inputAppDataFromJSON(crsObj, errMsg))
+            this->errorMessage(errMsg);
+    }
+    if (jsonObject.contains("Output")){
+        QJsonArray outputArray = jsonObject["Output"].toArray();
+        for (auto it = outputSaveCheckBoxes.constBegin(); it != outputSaveCheckBoxes.constEnd(); ++it) {
+            it.value()->setChecked(outputArray.contains(it.key()));
+        }
+    }
+    return true;
+}
+
+
 void LiqTriggerHazus2020::setDefaultFilePath(){
 
     QString backendDataBasePath = QCoreApplication::applicationDirPath() + QDir::separator() + "Databases"+ QDir::separator() + "groundFailure";

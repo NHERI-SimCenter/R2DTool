@@ -62,6 +62,7 @@ class LiqTriggerHazus2020 : public SimCenterAppWidget
 public:
     explicit LiqTriggerHazus2020(QWidget *parent = nullptr);
     bool outputToJSON(QJsonObject &jsonObject);
+    bool inputFromJSON(QJsonObject &jsonObject);
 
 signals:
 

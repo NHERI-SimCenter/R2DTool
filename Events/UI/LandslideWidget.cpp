@@ -76,9 +76,21 @@ void LandslideWidget::reset(void)
 }
 
 
-bool LandslideWidget::inputFromJSON(QJsonObject& /*obj*/)
+bool LandslideWidget::inputFromJSON(QJsonObject& obj)
 {
-    return true;
+    // the model writes its application name as "Model", pass it as "Application" so the selection picks that model
+    if (!obj["Landslide"].isObject() || !obj["Landslide"].toObject()["Model"].isString()){
+        this->errorMessage("Landslide: \"Landslide\" needs to be a JSON object with a \"Model\" name");
+        return false;
+    }
+    QJsonObject modelObj;
+    modelObj["Application"] = obj["Landslide"].toObject()["Model"].toString();
+    QJsonObject appObj;
+    appObj["Landslide"] = modelObj;
+    if (!lsdModelSelection->inputAppDataFromJSON(appObj))
+        return false;
+
+    return lsdModelSelection->inputFromJSON(obj);
 }
 
 

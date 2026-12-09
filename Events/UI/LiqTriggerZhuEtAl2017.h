@@ -60,6 +60,7 @@ class LiqTriggerZhuEtAl2017 : public SimCenterAppWidget
 public:
     explicit LiqTriggerZhuEtAl2017(QWidget *parent = nullptr);
     bool outputToJSON(QJsonObject &jsonObject);
+    bool inputFromJSON(QJsonObject &jsonObject);
 
 signals:
 

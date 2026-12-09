@@ -61,6 +61,7 @@ class LiqLateralHazus2020 : public SimCenterAppWidget
 public:
     explicit LiqLateralHazus2020(QWidget *parent = nullptr);
     bool outputToJSON(QJsonObject &jsonObject);
+    bool inputFromJSON(QJsonObject &jsonObject);
 
 signals:
 

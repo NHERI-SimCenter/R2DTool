@@ -61,6 +61,7 @@ class LandslideBrayMacedo2019 : public SimCenterAppWidget
 public:
     explicit LandslideBrayMacedo2019(QWidget *parent = nullptr);
     bool outputToJSON(QJsonObject &jsonObject);
+    bool inputFromJSON(QJsonObject &jsonObject);
 
 signals:
 

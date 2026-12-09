@@ -106,6 +106,27 @@ bool LiqVerticalHazus2020::outputToJSON(QJsonObject &jsonObject){
     return true;
 }
 
+
+bool LiqVerticalHazus2020::inputFromJSON(QJsonObject &jsonObject){
+    // a missing key leaves its input unchanged, a key with the wrong type is an error
+    if (jsonObject.contains("Parameters") && !jsonObject["Parameters"].isObject()){
+        this->errorMessage("Liquefaction Settlement: \"Parameters\" is not a JSON object");
+        return false;
+    }
+    if (jsonObject.contains("Output") && !jsonObject["Output"].isArray()){
+        this->errorMessage("Liquefaction Settlement: \"Output\" is not a JSON array");
+        return false;
+    }
+    QJsonObject parameterObj = jsonObject["Parameters"].toObject();
+    if (jsonObject.contains("Output")){
+        QJsonArray outputArray = jsonObject["Output"].toArray();
+        for (auto it = outputSaveCheckBoxes.constBegin(); it != outputSaveCheckBoxes.constEnd(); ++it) {
+            it.value()->setChecked(outputArray.contains(it.key()));
+        }
+    }
+    return true;
+}
+
 void LiqVerticalHazus2020::setDefaultFilePath(){
     for (auto it = outputSaveCheckBoxes.constBegin(); it != outputSaveCheckBoxes.constEnd(); ++it) {
         it.value()->setChecked(true);

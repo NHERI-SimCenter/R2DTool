@@ -190,8 +190,35 @@ void GroundFailureWidget::checkAndDownloadDataBase(){
     }
 }
 
-bool GroundFailureWidget::inputFromJSON(QJsonObject& /*obj*/)
+bool GroundFailureWidget::inputFromJSON(QJsonObject& obj)
 {
+    // a missing object means no ground failure, a non-object is an error
+    if (obj.contains("GroundFailure") && !obj["GroundFailure"].isObject()){
+        this->errorMessage("Ground Failure: \"GroundFailure\" is not a JSON object");
+        return false;
+    }
+    QJsonObject groundFailureObj = obj["GroundFailure"].toObject();
+    for (const QString& key : {"Liquefaction", "Landslide"}){
+        if (groundFailureObj.contains(key) && !groundFailureObj[key].isObject()){
+            this->errorMessage("Ground Failure: \"" + key + "\" is not a JSON object");
+            return false;
+        }
+    }
+
+    liquefactionCheckBox->setChecked(groundFailureObj.contains("Liquefaction"));
+    if (liquefactionCheckBox->isChecked()){
+        QJsonObject liquefactionObj = groundFailureObj["Liquefaction"].toObject();
+        if (!liquefactionWidget->inputFromJSON(liquefactionObj))
+            return false;
+    }
+
+    landslideCheckBox->setChecked(groundFailureObj.contains("Landslide"));
+    if (landslideCheckBox->isChecked()){
+        QJsonObject landslideObj = groundFailureObj["Landslide"].toObject();
+        if (!landslideWidget->inputFromJSON(landslideObj))
+            return false;
+    }
+
     return true;
 }
 

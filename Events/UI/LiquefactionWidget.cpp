@@ -102,8 +102,33 @@ void LiquefactionWidget::reset(void)
 }
 
 
-bool LiquefactionWidget::inputFromJSON(QJsonObject& /*obj*/)
+bool LiquefactionWidget::inputFromJSON(QJsonObject& obj)
 {
+    // each model writes its application name as "Model" (Hazus2020_with_ZhuEtal2017 included),
+    // pass it as "Application" so the selection picks that model, a missing object selects None
+    auto inputSelection = [this, &obj](SimCenterAppSelection* selection, const QString& key){
+        QJsonObject appObj;
+        if (obj.contains(key)){
+            if (!obj[key].isObject() || !obj[key].toObject()["Model"].isString()){
+                this->errorMessage("Liquefaction: \"" + key + "\" needs to be a JSON object with a \"Model\" name");
+                return false;
+            }
+            QJsonObject modelObj;
+            modelObj["Application"] = obj[key].toObject()["Model"].toString();
+            appObj[key] = modelObj;
+        }
+        if (!selection->inputAppDataFromJSON(appObj))
+            return false;
+        return selection->inputFromJSON(obj);
+    };
+
+    if (!inputSelection(liqTriggerSelection, "Triggering"))
+        return false;
+    if (!inputSelection(liqLateralSelection, "LateralSpreading"))
+        return false;
+    if (!inputSelection(liqVerticalSelection, "Settlement"))
+        return false;
+
     return true;
 }
 

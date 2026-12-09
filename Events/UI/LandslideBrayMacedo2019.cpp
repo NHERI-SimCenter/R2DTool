@@ -343,6 +343,102 @@ bool LandslideBrayMacedo2019::outputToJSON(QJsonObject &jsonObject){
 }
 
 
+bool LandslideBrayMacedo2019::inputFromJSON(QJsonObject &jsonObject){
+    // a missing key leaves its input unchanged, a key with the wrong type is an error
+    if (jsonObject.contains("Parameters") && !jsonObject["Parameters"].isObject()){
+        this->errorMessage("Landslide: \"Parameters\" is not a JSON object");
+        return false;
+    }
+    if (jsonObject.contains("Output") && !jsonObject["Output"].isArray()){
+        this->errorMessage("Landslide: \"Output\" is not a JSON array");
+        return false;
+    }
+    QJsonObject parameterObj = jsonObject["Parameters"].toObject();
+    // outputToJSON writes the combo text, or for the raster option the file path in its place
+    auto inputComboOrFile = [this, &parameterObj](SC_ComboBox* comboBox, int fileIndex, QString& filePath, QLineEdit* fileLineEdit) -> bool {
+        QString key = comboBox->getKey();
+        if (!parameterObj.contains(key))
+            return true;
+        if (!parameterObj[key].isString()){
+            this->errorMessage("Landslide: \"" + key + "\" is not a string");
+            return false;
+        }
+        QString value = parameterObj[key].toString();
+        if (comboBox->findText(value) != -1){
+            comboBox->inputFromJSON(parameterObj);
+        } else if (QFileInfo::exists(value)){
+            comboBox->setCurrentIndex(fileIndex);
+            filePath = value;
+            fileLineEdit->setText(filePath);
+        } else {
+            // e.g. a raster on another machine, leave this input as it is
+            this->errorMessage("Landslide: \"" + key + "\" file not found, input not changed: " + value);
+        }
+        return true;
+    };
+    // a file path written under its own key
+    auto inputFile = [this, &parameterObj](const QString& key, QString& filePath, QLineEdit* fileLineEdit) -> bool {
+        if (!parameterObj.contains(key))
+            return true;
+        if (!parameterObj[key].isString()){
+            this->errorMessage("Landslide: \"" + key + "\" is not a string");
+            return false;
+        }
+        QString value = parameterObj[key].toString();
+        if (QFileInfo::exists(value)){
+            filePath = value;
+            fileLineEdit->setText(filePath);
+        } else {
+            this->errorMessage("Landslide: \"" + key + "\" file not found, input not changed: " + value);
+        }
+        return true;
+    };
+    // a constant value written under its own key
+    auto inputValue = [this, &parameterObj](const QString& key, QLineEdit* lineEdit) -> bool {
+        if (!parameterObj.contains(key))
+            return true;
+        if (!parameterObj[key].isDouble()){
+            this->errorMessage("Landslide: \"" + key + "\" is not a number");
+            return false;
+        }
+        lineEdit->setText(QString::number(parameterObj[key].toDouble()));
+        return true;
+    };
+    if (!inputComboOrFile(slopeComboBox, 1, slopeFilePath, slopeFilenameLineEdit)
+        || !inputComboOrFile(slopeThickComboBox, 2, slopeThickFilePath, slopeThickFilenameLineEdit)
+        || !inputValue("SlopeThicknessValue", slopeThickConstLineEdit)
+        || !inputComboOrFile(gammaSoilComboBox, 2, gammaSoilFilePath, gammaSoilFilenameLineEdit)
+        || !inputValue("GammaSoilValue", gammaSoilConstLineEdit))
+        return false;
+    cohesionComboBox->inputFromJSON(parameterObj);
+    if (!inputValue("CohesionSoilValue", cohesionSoilConstLineEdit))
+        return false;
+    frictionComboBox->inputFromJSON(parameterObj);
+    if (!inputValue("PhiSoilValue", frictionSoilConstLineEdit))
+        return false;
+    if (!inputFile("GeologicMap", geologicMapFilePath, geologicMapFileLineEdit))
+        return false;
+    if (parameterObj.contains("inputCRS")){
+        if (!parameterObj["inputCRS"].isString()){
+            this->errorMessage("Landslide: \"inputCRS\" is not a string");
+            return false;
+        }
+        QJsonObject crsObj;
+        crsObj["CRS"] = parameterObj["inputCRS"].toString();
+        QString errMsg;
+        if (!crsSelectorWidget->inputAppDataFromJSON(crsObj, errMsg))
+            this->errorMessage(errMsg);
+    }
+    if (jsonObject.contains("Output")){
+        QJsonArray outputArray = jsonObject["Output"].toArray();
+        for (auto it = outputSaveCheckBoxes.constBegin(); it != outputSaveCheckBoxes.constEnd(); ++it) {
+            it.value()->setChecked(outputArray.contains(it.key()));
+        }
+    }
+    return true;
+}
+
+
 void LandslideBrayMacedo2019::setDefaultFilePath(){
 
     QString backendDataBasePath = QCoreApplication::applicationDirPath() + QDir::separator() + "Databases"+ QDir::separator() + "groundFailure";
