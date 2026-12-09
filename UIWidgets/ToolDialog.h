@@ -2,6 +2,8 @@
 #define ToolDialog_H
 
 #include <QDialog>
+#include <QList>
+#include <QMap>
 
 class WorkflowAppWidget;
 class QVBoxLayout;
@@ -13,6 +15,10 @@ class HousingUnitAllocationWidget;
 class QGISHurricaneSelectionWidget;
 class GMWidget;
 class QStackedWidget;
+class QHBoxLayout;
+class QPushButton;
+class QWidget;
+class SectionTitle;
 class PyReCoDesWidget;
 class ResidualDemandToolWidget;
 
@@ -26,6 +32,11 @@ public:
 
     void clear(void);
 
+    // Register a tool: title is shown as a heading above the tool, buttons
+    // (already connected by the tool) are placed before Close; title and
+    // buttons are only shown while that tool is current
+    void addTool(QWidget* tool, const QString& title, const QList<QPushButton*>& buttons = {});
+
 public slots:
 
      void handleShowCensusAppTool(void);
@@ -33,13 +44,22 @@ public slots:
      void handleShowHurricaneSimTool(void);
      void handleShowOpenquakeSelectionTool(void);
      void handleBrailsInventoryTool(void);
-	 void handleBrailsTranspInventoryTool(void);
+     void handleBrailsTranspInventoryTool(void);
      void handlePyrecodesTool(void);
      void handleResidualDemandTool(void);
+
+private slots:
+
+    void updateCurrentTool(void);
 
 private:
 
     QStackedWidget* mainWidget = nullptr;
+    QHBoxLayout* buttonLayout = nullptr;
+    QPushButton* closeButton = nullptr;
+    SectionTitle* titleLabel = nullptr;
+    QMap<QWidget*, QString> toolTitles;
+    QMap<QWidget*, QList<QPushButton*>> toolButtons;
 
     QGISVisualizationWidget* visualizationWidget = nullptr;
     QVBoxLayout* mainLayout = nullptr;

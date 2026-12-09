@@ -10,8 +10,10 @@
 #include "PyReCodesWidget.h"
 #include "GMWidget.h"
 #include "ResidualDemandToolWidget.h"
+#include "SectionTitle.h"
 
 #include <QVBoxLayout>
+#include <QHBoxLayout>
 #include <QStackedWidget>
 #include <QPushButton>
 #include <QGuiApplication>
@@ -30,13 +32,49 @@ ToolDialog::ToolDialog(WorkflowAppWidget* parent, QGISVisualizationWidget* visWi
 #endif
   
     mainLayout = new QVBoxLayout(this);
+    titleLabel = new SectionTitle();
+    titleLabel->setMinimumWidth(250);
+    mainLayout->addWidget(titleLabel);
+
     mainWidget = new QStackedWidget();
     mainLayout->addWidget(mainWidget);
 
-    QPushButton* closeButton = new QPushButton("Close");
+    buttonLayout = new QHBoxLayout();
+    closeButton = new QPushButton("Close");
     closeButton->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Maximum);
     connect(closeButton,&QPushButton::clicked,this,&QDialog::close);
-    mainLayout->addWidget(closeButton);
+    buttonLayout->addWidget(closeButton);
+    mainLayout->addLayout(buttonLayout);
+
+    connect(mainWidget, &QStackedWidget::currentChanged, this, &ToolDialog::updateCurrentTool);
+}
+
+
+void ToolDialog::addTool(QWidget* tool, const QString& title, const QList<QPushButton*>& buttons)
+{
+    toolTitles[tool] = title;
+
+    for (auto button : buttons) {
+        button->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Maximum);
+        buttonLayout->insertWidget(buttonLayout->indexOf(closeButton), button);
+    }
+    toolButtons[tool] = buttons;
+
+    mainWidget->addWidget(tool);
+
+    this->updateCurrentTool();
+}
+
+
+void ToolDialog::updateCurrentTool(void)
+{
+    QWidget* current = mainWidget->currentWidget();
+
+    titleLabel->setText(toolTitles.value(current));
+
+    for (auto it = toolButtons.cbegin(); it != toolButtons.cend(); ++it)
+        for (auto button : it.value())
+            button->setVisible(it.key() == current);
 }
 
 
@@ -71,7 +109,7 @@ void ToolDialog::handleShowCensusAppTool(void)
     if(housingUnitAllocation == nullptr)
     {
         housingUnitAllocation = new HousingUnitAllocationWidget(this, visualizationWidget);
-        mainWidget->addWidget(housingUnitAllocation);
+        this->addTool(housingUnitAllocation, "Census Data Allocation");
     }
 
     mainWidget->setCurrentWidget(housingUnitAllocation);
@@ -85,7 +123,7 @@ void ToolDialog::handleShowEQGMSimTool(void)
     if(theEQSSWidget == nullptr)
     {
         theEQSSWidget = new GMWidget(visualizationWidget,this);
-        mainWidget->addWidget(theEQSSWidget);
+        this->addTool(theEQSSWidget, "Earthquake Event Generation", theEQSSWidget->getToolButtons());
     }
 
     mainWidget->setCurrentWidget(theEQSSWidget);
@@ -96,7 +134,7 @@ void ToolDialog::handleShowEQGMSimTool(void)
 void ToolDialog::handleResidualDemandTool(void){
     if(theResidualDemandToolWidget == nullptr){
         theResidualDemandToolWidget = new ResidualDemandToolWidget(visualizationWidget,this);
-        mainWidget->addWidget(theResidualDemandToolWidget);
+        this->addTool(theResidualDemandToolWidget, "Residual Demand");
     }
     mainWidget->setCurrentWidget(theResidualDemandToolWidget);
     this->showMaximized();
@@ -107,7 +145,7 @@ void ToolDialog::handleShowOpenquakeSelectionTool(void)
     if(theOpenQuakeSelectionWidget == nullptr)
     {
         theOpenQuakeSelectionWidget = new OpenQuakeSelectionWidget(visualizationWidget,this);
-        mainWidget->addWidget(theOpenQuakeSelectionWidget);
+        this->addTool(theOpenQuakeSelectionWidget, "OpenQuake Source Selection");
     }
 
     mainWidget->setCurrentWidget(theOpenQuakeSelectionWidget);
@@ -121,7 +159,7 @@ void ToolDialog::handleBrailsInventoryTool(void)
     if(theBrailsInventoryGeneratorWidget == nullptr)
     {
         theBrailsInventoryGeneratorWidget = new BrailsInventoryGenerator(visualizationWidget,this);
-        mainWidget->addWidget(theBrailsInventoryGeneratorWidget);
+        this->addTool(theBrailsInventoryGeneratorWidget, "BRAILS-Buildings");
     }
 
     mainWidget->setCurrentWidget(theBrailsInventoryGeneratorWidget);
@@ -133,7 +171,7 @@ void ToolDialog::handlePyrecodesTool(void){
     if(thePyReCodesWidget == nullptr)
     {
         thePyReCodesWidget = new PyReCoDesWidget(visualizationWidget,this);
-        mainWidget->addWidget(thePyReCodesWidget);
+        this->addTool(thePyReCodesWidget, "PyReCodes");
     }
 
     mainWidget->setCurrentWidget(thePyReCodesWidget);
@@ -146,7 +184,7 @@ void ToolDialog::handleBrailsTranspInventoryTool(void)
     if(theBrailsTranspInventoryGeneratorWidget == nullptr)
     {
         theBrailsTranspInventoryGeneratorWidget = new BrailsTranspInventoryGenerator(visualizationWidget,this);
-        mainWidget->addWidget(theBrailsTranspInventoryGeneratorWidget);
+        this->addTool(theBrailsTranspInventoryGeneratorWidget, "BRAILS-Transportation");
     }
 
     mainWidget->setCurrentWidget(theBrailsTranspInventoryGeneratorWidget);
@@ -160,7 +198,7 @@ void ToolDialog::handleShowHurricaneSimTool(void)
     if(theHurricaneSimWidget == nullptr)
     {
         theHurricaneSimWidget = new QGISHurricaneSelectionWidget(visualizationWidget,this);
-        mainWidget->addWidget(theHurricaneSimWidget);
+        this->addTool(theHurricaneSimWidget, "Hurricane Scenario Simulation");
     }
 
     mainWidget->setCurrentWidget(theHurricaneSimWidget);
