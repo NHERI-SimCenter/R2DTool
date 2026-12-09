@@ -323,3 +323,76 @@ bool IntensityMeasureWidget::outputToJSON(QJsonObject &jsonObject)
 
     return true;
 }
+
+
+bool IntensityMeasureWidget::inputFromJSON(QJsonObject &jsonObject)
+{
+    // one IM: the IM object itself, more than one: an IM object for each IM type
+    if (!jsonObject["Type"].isString()){
+        errorMessage("Ground Motion Models: the intensity measure input needs a \"Type\"");
+        return false;
+    }
+    QJsonObject IMobjs = jsonObject;
+    QString type = jsonObject["Type"].toString();
+    if (type.compare("Vector")!=0){
+        IMobjs = QJsonObject();
+        IMobjs[type] = jsonObject;
+    }
+
+    QList<QPair<QString, QCheckBox*>> IMCheckBoxes = {{"PGA", PGACheckBox}, {"SA", SACheckBox}, {"PGV", PGVCheckBox},
+                                                     {"DS575H", DS575HCheckBox}, {"DS595H", DS595HCheckBox}};
+
+    // check the input before changing anything
+    QStringList IMtypes;
+    for(auto&& it : IMCheckBoxes)
+        IMtypes.append(it.first);
+    for(auto&& key : IMobjs.keys()){
+        if (key.compare("Type")==0)
+            continue;
+        if (!IMtypes.contains(key)){
+            errorMessage("Ground Motion Models: unknown intensity measure " + key);
+            return false;
+        }
+        if (!IMobjs[key].isObject()){
+            errorMessage("Ground Motion Models: intensity measure " + key + " is not a JSON object");
+            return false;
+        }
+    }
+    if (IMobjs.contains("SA")){
+        QJsonValue periodsValue = IMobjs["SA"].toObject()["Periods"];
+        bool periodsValid = periodsValue.isArray() && !periodsValue.toArray().isEmpty();
+        for(auto&& it : periodsValue.toArray()){
+            if (!it.isDouble() || it.toDouble() <= 0.0)
+                periodsValid = false;
+        }
+        if (!periodsValid){
+            errorMessage("Ground Motion Models: SA \"Periods\" needs to be a list of positive numbers");
+            return false;
+        }
+    }
+
+    for(auto&& it : IMCheckBoxes){
+        it.second->blockSignals(true);
+        it.second->setChecked(IMobjs[it.first].isObject());
+        it.second->blockSignals(false);
+    }
+
+    if (IMobjs["SA"].isObject()){
+        QStringList periods;
+        for(auto&& it : IMobjs["SA"].toObject()["Periods"].toArray()){
+            periods.append(QString::number(it.toDouble()));
+        }
+        periodsLineEdit->setText(periods.join(", "));
+        this->commitPeriods();
+    }
+
+    // update selectedIMTypes and let the correlation & GMPE widgets know
+    this->handleTypeChanged(0);
+
+    if (selectedIMTypes->size()==0){
+        errorMessage("Ground Motion Models: no intensity measures found in input." );
+        return false;
+    }
+
+    return true;
+}

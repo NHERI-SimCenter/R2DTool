@@ -23,6 +23,7 @@ public:
   // QComboBox *typeBox() const;
     QStringList* getSelectedIMTypes(void);
     bool outputToJSON(QJsonObject &jsonObject);
+    bool inputFromJSON(QJsonObject &jsonObject);
 
 signals:
     void IMSelectionChanged(QStringList* selectedIMs);

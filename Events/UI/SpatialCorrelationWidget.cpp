@@ -239,8 +239,97 @@ bool SpatialCorrelationWidget::outputToJSON(QJsonObject& obj)
 }
 
 
-bool SpatialCorrelationWidget::inputFromJSON(QJsonObject& /*obj*/)
+bool SpatialCorrelationWidget::inputFromJSON(QJsonObject& obj)
 {
+    // a missing key leaves the model unchanged, a value that is not one of the models is an error
+    auto inputModel = [this](SC_ComboBox* comboBox, QJsonObject& modelObj) -> bool {
+        QString key = comboBox->getKey();
+        if (!modelObj.contains(key))
+            return true;
+        if (!modelObj[key].isString() || comboBox->findText(modelObj[key].toString()) == -1){
+            this->errorMessage("Ground Motion Models: unknown " + key + " model " + modelObj[key].toVariant().toString());
+            return false;
+        }
+        return comboBox->inputFromJSON(modelObj);
+    };
+    // more than one IM: an object for each IM type
+    if (_selectedIMTypes->size()>1){
+        for (auto&& imType : *_selectedIMTypes){
+            if (obj.contains(imType) && !obj[imType].isObject()){
+                this->errorMessage("Ground Motion Models: " + imType + " is not a JSON object");
+                return false;
+            }
+        }
+    }
+    if (_selectedIMTypes->size()==1){
+        if (_selectedIMTypes->contains("PGA")){
+            if (!inputModel(PGAcorrelationBoxInter, obj))
+                return false;
+            if (!inputModel(PGAcorrelationBoxIntra, obj))
+                return false;
+        }
+        if (_selectedIMTypes->contains("SA")){
+            if (!inputModel(SAcorrelationBoxInter, obj))
+                return false;
+            if (!inputModel(SAcorrelationBoxIntra, obj))
+                return false;
+        }
+        if (_selectedIMTypes->contains("PGV")){
+            if (!inputModel(PGVcorrelationBoxInter, obj))
+                return false;
+            if (!inputModel(PGVcorrelationBoxIntra, obj))
+                return false;
+        }
+        if (_selectedIMTypes->contains("DS575H")){
+            if (!inputModel(DS575HcorrelationBoxInter, obj))
+                return false;
+            if (!inputModel(DS575HcorrelationBoxIntra, obj))
+                return false;
+        }
+        if (_selectedIMTypes->contains("DS595H")){
+            if (!inputModel(DS595HcorrelationBoxInter, obj))
+                return false;
+            if (!inputModel(DS595HcorrelationBoxIntra, obj))
+                return false;
+        }
+    } else {
+        if (_selectedIMTypes->contains("PGA")){
+            QJsonObject PGAgmpe = obj["PGA"].toObject();
+            if (!inputModel(PGAcorrelationBoxInter, PGAgmpe))
+                return false;
+            if (!inputModel(PGAcorrelationBoxIntra, PGAgmpe))
+                return false;
+        }
+        if (_selectedIMTypes->contains("SA")){
+            QJsonObject SAgmpe = obj["SA"].toObject();
+            if (!inputModel(SAcorrelationBoxInter, SAgmpe))
+                return false;
+            if (!inputModel(SAcorrelationBoxIntra, SAgmpe))
+                return false;
+        }
+        if (_selectedIMTypes->contains("PGV")){
+            QJsonObject PGVgmpe = obj["PGV"].toObject();
+            if (!inputModel(PGVcorrelationBoxInter, PGVgmpe))
+                return false;
+            if (!inputModel(PGVcorrelationBoxIntra, PGVgmpe))
+                return false;
+        }
+        if (_selectedIMTypes->contains("DS575H")){
+            QJsonObject DS575Hgmpe = obj["DS575H"].toObject();
+            if (!inputModel(DS575HcorrelationBoxInter, DS575Hgmpe))
+                return false;
+            if (!inputModel(DS575HcorrelationBoxIntra, DS575Hgmpe))
+                return false;
+        }
+        if (_selectedIMTypes->contains("DS595H")){
+            QJsonObject DS595Hgmpe = obj["DS595H"].toObject();
+            if (!inputModel(DS595HcorrelationBoxInter, DS595Hgmpe))
+                return false;
+            if (!inputModel(DS595HcorrelationBoxIntra, DS595Hgmpe))
+                return false;
+        }
+    }
+
     return true;
 }
 

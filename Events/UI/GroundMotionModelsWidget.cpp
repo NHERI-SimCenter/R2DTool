@@ -85,8 +85,56 @@ IntensityMeasure *GroundMotionModelsWidget::intensityMeasure() const
 }
 
 
-bool GroundMotionModelsWidget::inputFromJSON(QJsonObject& /*obj*/)
+bool GroundMotionModelsWidget::inputFromJSON(QJsonObject& obj)
 {
+    if (!obj["IntensityMeasure"].isObject()){
+        errorMessage("Ground Motion Models: \"IntensityMeasure\" needs to be a JSON object");
+        return false;
+    }
+    for (const QString& key : {"CorrelationModel", "GMPE"}){
+        if (obj.contains(key) && !obj[key].isObject()){
+            errorMessage("Ground Motion Models: \"" + key + "\" is not a JSON object");
+            return false;
+        }
+    }
+
+    QJsonObject spatCorrObj = obj["CorrelationModel"].toObject();
+    QJsonObject IMObj = obj["IntensityMeasure"].toObject();
+    QJsonObject GMPEObj = obj["GMPE"].toObject();
+
+    // intensity measures first, the selected IM types decide how the
+    // correlation and GMPE objects are read
+    if (!theIntensityMeasureWidget->inputFromJSON(IMObj))
+        return false;
+
+    QStringList* selectedIMtypes = theIntensityMeasureWidget->getSelectedIMTypes();
+    bool vectorIM = selectedIMtypes->size()>1;
+
+    if (vectorIM){
+        // outputToJSON moved each IM's GMPE and correlation models into the IM object, move them back
+        for(int i = 0; i < selectedIMtypes->size(); i++){
+            QString imType_i = selectedIMtypes->at(i);
+            // only the keys present, a missing key leaves its input unchanged
+            QJsonObject IMObj_i = IMObj[imType_i].toObject();
+            QJsonObject gmpe_i;
+            if (IMObj_i.contains("GMPE"))
+                gmpe_i["Type"] = IMObj_i["GMPE"];
+            GMPEObj[imType_i] = gmpe_i;
+            QJsonObject spatCorr_i;
+            for (const QString& key : {"InterEventCorr", "IntraEventCorr"}){
+                if (IMObj_i.contains(key))
+                    spatCorr_i[key] = IMObj_i[key];
+            }
+            spatCorrObj[imType_i] = spatCorr_i;
+        }
+    }
+
+    if (!theSpatialCorrWidget->inputFromJSON(spatCorrObj))
+        return false;
+
+    if (!theGMPE->inputFromJSON(GMPEObj))
+        return false;
+
     return true;
 }
 
