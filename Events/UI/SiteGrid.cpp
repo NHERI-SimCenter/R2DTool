@@ -132,8 +132,27 @@ bool SiteGrid::outputToJSON(QJsonObject &jsonObject)
 }
 
 
-bool SiteGrid::inputFromJSON(QJsonObject &/*jsonObject*/)
+bool SiteGrid::inputFromJSON(QJsonObject &jsonObject)
 {
+    QJsonObject gridJson = jsonObject["Grid"].toObject();
+
+    // check both directions before changing anything
+    auto isValid = [&gridJson](const QString& key, double limit) -> bool {
+        QJsonObject divisionJson = gridJson[key].toObject();
+        if (!divisionJson["Min"].isDouble() || !divisionJson["Max"].isDouble() || !divisionJson["Divisions"].isDouble())
+            return false;
+        double min = divisionJson["Min"].toDouble();
+        double max = divisionJson["Max"].toDouble();
+        return min >= -limit && max <= limit && min < max && divisionJson["Divisions"].toInt() >= 1;
+    };
+    if (!isValid("Latitude", 90.0) || !isValid("Longitude", 180.0))
+        return false;
+
+    QJsonObject latitudeJson = gridJson["Latitude"].toObject();
+    m_latitude.set(latitudeJson["Min"].toDouble(), latitudeJson["Max"].toDouble(), latitudeJson["Divisions"].toInt());
+    QJsonObject longitudeJson = gridJson["Longitude"].toObject();
+    m_longitude.set(longitudeJson["Min"].toDouble(), longitudeJson["Max"].toDouble(), longitudeJson["Divisions"].toInt());
+
     return true;
 }
 

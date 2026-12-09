@@ -107,6 +107,35 @@ void GMSiteWidget::outputToJson(QJsonObject& obj)
 
 }
 
+
+bool GMSiteWidget::inputFromJson(QJsonObject& obj, QString& errMsg)
+{
+    // a missing object leaves its model unchanged
+    for (const QString& key : {"Vs30", "Z1pt0", "Z2pt5"}){
+        if (obj.contains(key) && !obj[key].isObject()){
+            errMsg = "\"" + key + "\" is not a JSON object";
+            return false;
+        }
+    }
+
+    if (obj.contains("Vs30")){
+        QJsonObject Vs30obj = obj["Vs30"].toObject();
+        if (!m_vs30Widget->inputFromJSON(Vs30obj, errMsg))
+            return false;
+    }
+    if (obj.contains("Z1pt0")){
+        QJsonObject z1pt0obj = obj["Z1pt0"].toObject();
+        if (!m_z1DepthWidget->inputFromJSON(z1pt0obj, errMsg))
+            return false;
+    }
+    if (obj.contains("Z2pt5")){
+        QJsonObject z2pt5obj = obj["Z2pt5"].toObject();
+        if (!m_z2DepthWidget->inputFromJSON(z2pt5obj, errMsg))
+            return false;
+    }
+
+    return true;
+}
 void GMSiteWidget::clear(){
     m_siteConfigWidget->clear();
 }

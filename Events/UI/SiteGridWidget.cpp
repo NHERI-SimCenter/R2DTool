@@ -146,6 +146,11 @@ bool SiteGridWidget::getGridCreated() const
     return gridCreated;
 }
 
+void SiteGridWidget::setGridCreated(bool created)
+{
+    gridCreated = created;
+}
+
 void SiteGridWidget::selectGridButtonPressed()
 {
     emit selectGridOnMap();

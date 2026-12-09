@@ -119,4 +119,23 @@ bool zDepthWidget::outputToJSON(QJsonObject &jsonObject)
 }
 
 
+bool zDepthWidget::inputFromJSON(QJsonObject &jsonObject, QString& errMsg)
+{
+    QString zType = jsonObject["Type"].toString();
+    if (m_z1Combo->findText(zType) == -1){
+        errMsg = "unknown " + type + " model " + jsonObject["Type"].toVariant().toString();
+        return false;
+    }
+    if (zType == "User-specified"){
+        QJsonValue value = jsonObject["Parameters"].toObject()["value"];
+        if (!value.isDouble()){
+            errMsg = type + " \"User-specified\" needs a \"Parameters\": {\"value\": number}";
+            return false;
+        }
+        userInputZ1->setValue(value.toDouble());
+    }
+    m_z1Combo->setCurrentText(zType);
+    return true;
+}
+
 

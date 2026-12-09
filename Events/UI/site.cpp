@@ -75,8 +75,18 @@ bool Site::outputToJSON(QJsonObject &jsonObject)
 }
 
 
-bool Site::inputFromJSON(QJsonObject &/*jsonObject*/)
+bool Site::inputFromJSON(QJsonObject &jsonObject)
 {
+    QJsonObject locationJson = jsonObject["Location"].toObject();
+    if (!locationJson["Latitude"].isDouble() || !locationJson["Longitude"].isDouble())
+        return false;
+
+    double latitude = locationJson["Latitude"].toDouble();
+    double longitude = locationJson["Longitude"].toDouble();
+    if (latitude < -90.0 || latitude > 90.0 || longitude < -180.0 || longitude > 180.0)
+        return false;
+
+    this->setLocation(latitude, longitude);
     return true;
 }
 

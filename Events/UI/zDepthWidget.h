@@ -51,6 +51,7 @@ class zDepthWidget : public QWidget
 public:
     explicit zDepthWidget(QString type, QWidget *parent = nullptr);
     bool outputToJSON(QJsonObject &jsonObject);
+    bool inputFromJSON(QJsonObject &jsonObject, QString& errMsg);
 
 signals:
 

@@ -51,6 +51,7 @@ class Vs30Widget : public QWidget
 public:
     explicit Vs30Widget(Vs30& vs30, SiteConfig& siteConfig, QWidget *parent = nullptr);
     bool outputCitation(QJsonObject &jsonObject);
+    bool inputFromJSON(QJsonObject &jsonObject, QString& errMsg);
 
 signals:
 

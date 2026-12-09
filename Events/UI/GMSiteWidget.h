@@ -60,6 +60,7 @@ public:
     SiteConfigWidget *siteConfigWidget() const;
 
     void outputToJson(QJsonObject& obj);
+    bool inputFromJson(QJsonObject& obj, QString& errMsg);
     void clear();
 
 private:

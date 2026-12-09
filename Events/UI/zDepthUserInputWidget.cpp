@@ -67,3 +67,7 @@ double zDepthUserInputWidget::getValue(){
     return m_z1DepthLineEdit->text().toDouble();
 }
 
+
+void zDepthUserInputWidget::setValue(double value){
+    m_z1DepthLineEdit->setText(QString::number(value));
+}

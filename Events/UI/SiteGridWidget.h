@@ -12,6 +12,7 @@ public:
     explicit SiteGridWidget(SiteGrid& siteGrid, QWidget *parent = nullptr);
 
     bool getGridCreated() const;
+    void setGridCreated(bool created);
 
     int getNumSites();
 

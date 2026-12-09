@@ -48,6 +48,7 @@ class zDepthUserInputWidget : public QWidget
 public:
     explicit zDepthUserInputWidget(QString type, QWidget *parent = nullptr);
     double getValue();
+    void setValue(double value);
 
 signals:
 

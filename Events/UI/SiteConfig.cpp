@@ -92,8 +92,22 @@ bool SiteConfig::outputToJSON(QJsonObject &jsonObject)
 }
 
 
-bool SiteConfig::inputFromJSON(QJsonObject &/*jsonObject*/)
+bool SiteConfig::inputFromJSON(QJsonObject &jsonObject)
 {
+    // the location is read first, so invalid input does not change the type
+    QString type = jsonObject["Type"].toString();
+    if (type == "SingleLocation"){
+        if (!theSite.inputFromJSON(jsonObject))
+            return false;
+        this->setType(SiteType::Single);
+    } else if (type == "Grid"){
+        if (!theSiteGrid.inputFromJSON(jsonObject))
+            return false;
+        this->setType(SiteType::Grid);
+    } else {
+        return false;
+    }
+
     return true;
 }
 

@@ -83,6 +83,26 @@ Vs30Widget::Vs30Widget(Vs30& vs30, SiteConfig& siteConfig, QWidget *parent): QWi
 
 }
 
+
+bool Vs30Widget::inputFromJSON(QJsonObject &jsonObject, QString& errMsg)
+{
+    QString vs30Type = jsonObject["Type"].toString();
+    if (m_typeBox->findText(vs30Type) == -1){
+        errMsg = "unknown Vs30 model " + jsonObject["Type"].toVariant().toString();
+        return false;
+    }
+    QJsonValue inferred = jsonObject["Parameters"].toObject()["vsInferred"];
+    if (!inferred.isUndefined() && !inferred.isBool()){
+        errMsg = "Vs30 \"vsInferred\" is not true or false";
+        return false;
+    }
+
+    // the type change resets the inferred checkbox, so set it after
+    m_typeBox->setCurrentText(vs30Type);
+    if (inferred.isBool())
+        vsInferredCheckbox->setChecked(inferred.toBool());
+    return true;
+}
 void Vs30Widget::changeVs30InferredEnable(int index){
     if(vsInferredCheckbox == nullptr){
         return;
