@@ -76,6 +76,9 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
+#include <QJsonDocument>
+#include <QMessageBox>
 #include <QFileInfo>
 #include <QList>
 #include <QPlainTextEdit>
@@ -100,7 +103,6 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 GMWidget::GMWidget(QGISVisualizationWidget* visWidget, QWidget *parent) : SimCenterAppWidget(parent), theVisualizationWidget(visWidget)
 {
 
-
     mapViewSubWidget = nullptr;
     userGrid = nullptr;
 
@@ -112,23 +114,20 @@ GMWidget::GMWidget(QGISVisualizationWidget* visWidget, QWidget *parent) : SimCen
     connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, &GMWidget::handleProcessFinished);
     connect(process, &QProcess::started, this, &GMWidget::handleProcessStarted);
 
-
-
-
     this->m_selectionconfig = new RecordSelectionConfig(this);
     this->m_selectionWidget = new RecordSelectionWidget(*this->m_selectionconfig);
 
     m_runButton = new QPushButton(tr("&Run Hazard Simulation"));
+
+    // Load & Save, shown with Forecast & Run beside Close by ToolDialog (see getToolButtons)
+    m_loadButton = new QPushButton(tr("Load"));
+    m_saveButton = new QPushButton(tr("Save"));
+    connect(m_loadButton, &QPushButton::clicked, this, &GMWidget::loadToolFile);
+    connect(m_saveButton, &QPushButton::clicked, this, &GMWidget::saveToolFile);
     //m_settingButton = new QPushButton(tr("&Path Settings"));
 
-
-
-    auto buttonsLayout = new QHBoxLayout();
-    //buttonsLayout->addWidget(this->m_settingButton);
-    buttonsLayout->addWidget(this->m_runButton);
-
     
-    QTabWidget *theTabWidget = new QTabWidget();
+    theTabWidget = new QTabWidget();
 
     QWidget     *mainGroup = new QWidget();
     auto *mainLayout = new QVBoxLayout(mainGroup);
@@ -151,7 +150,7 @@ GMWidget::GMWidget(QGISVisualizationWidget* visWidget, QWidget *parent) : SimCen
 //    erfWidget->processRuptureScenarioResults();
 
     scenarioSelectWidget = new ScenarioSelectionWidget("Generator", erfWidget);
-    theTabWidget->addTab(scenarioSelectWidget, "Scenario Selection");
+    firstForecastTab = theTabWidget->addTab(scenarioSelectWidget, "Scenario Selection");
 
     groundMotionModelsWidget = new GroundMotionModelsWidget();
     theTabWidget->addTab(groundMotionModelsWidget, "Ground Motion Models");
@@ -163,12 +162,13 @@ GMWidget::GMWidget(QGISVisualizationWidget* visWidget, QWidget *parent) : SimCen
     QVBoxLayout *imLayout=new QVBoxLayout();
     imLayout->addWidget(m_selectionWidget);
 //    imLayout->addWidget(m_eventGMDir);
-    imLayout->addLayout(buttonsLayout);
     imLayout->addStretch();
     
     imWidget->setLayout(imLayout);
     theTabWidget->addTab(imWidget, "Record Selection and Run");
 
+    // Scenario Selection and following tabs need the forecast rupture scenarios
+    this->setForecastComplete(false);
 
     
     mainLayout->addWidget(theTabWidget);
@@ -213,6 +213,12 @@ void GMWidget::setupConnections()
     //Connecting the run button
     connect(erfWidget->getForecastRupScenButton(), &QPushButton::clicked, this, &GMWidget::runScenarioForecast );
 
+    // ruptures loaded, after a forecast or a load
+    connect(erfWidget, &GMERFWidget::ruptureFileReady, this, [this](QString) { this->setForecastComplete(true); });
+
+    // scenario specific needs a source & rupture before the hazard simulation can be run
+    connect(scenarioSelectWidget, &ScenarioSelectionWidget::runnableChanged, this, [this]() { this->updateRunButton(); });
+
 
     connect(&peerClient, &PeerNgaWest2Client::statusUpdated, this, [this](QString statusUpdate)
             {
@@ -235,6 +241,14 @@ void GMWidget::setupConnections()
                 this->getProgressDialog()->hideProgressBar();
             });
 
+    // record selection / download from PEER failed, the hazard simulation has ended
+    connect(&peerClient, &PeerNgaWest2Client::selectionFailed, this, [this](QString message)
+            {
+                this->errorMessage(message);
+                this->getProgressDialog()->hideProgressBar();
+                this->showRunCompleteDialog(false, message);
+            });
+
     // PEER session expired part way through the downloads: log in again and redo the batch
     connect(&peerClient, &PeerNgaWest2Client::sessionExpired, this, [this]()
             {
@@ -243,7 +257,10 @@ void GMWidget::setupConnections()
                 if (loginDialog.exec() == QDialog::Accepted && !lastRecordsBatch.isEmpty())
                     peerClient.selectRecords(lastRecordsBatch);
                 else
+                {
                     this->getProgressDialog()->hideProgressBar();
+                    this->showRunCompleteDialog(false, "PEER login cancelled, ground motion records not downloaded");
+                }
             });
 
     // connect use event and ground motion dir to Hazard widget to switch
@@ -545,36 +562,40 @@ bool GMWidget::inputFromJSON(QJsonObject &/*jsonObject*/){
 }
 
 
-QVector<QStringList> GMWidget::getUserGridData(void)
+QVector<QStringList> GMWidget::getSiteGridData(void)
 {
+    // the grid sites from the Sites tab grid (min, max & divisions), set when the
+    // grid is drawn on the map or loaded from a tool file
     QVector<QStringList> gridData;
 
     QStringList headerRow = {"Station", "Latitude", "Longitude"};
 
     gridData.push_back(headerRow);
 
-    auto gridNodeVec = userGrid->getGridNodeVec();
-    auto mapCanvas = mapViewSubWidget->getMapCanvasWidget()->mapCanvas();
+    auto& siteGrid = siteWidget->siteConfig()->siteGrid();
+    int numLatDivisions = siteGrid.latitude().divisions();
+    int numLonDivisions = siteGrid.longitude().divisions();
+    double latMin = siteGrid.latitude().min();
+    double lonMin = siteGrid.longitude().min();
+    double latStep = (siteGrid.latitude().max() - latMin) / numLatDivisions;
+    double lonStep = (siteGrid.longitude().max() - lonMin) / numLonDivisions;
 
-    for(int i = 0; i<gridNodeVec.size(); ++i)
+    int station = 0;
+    for(int i = 0; i <= numLonDivisions; ++i)
     {
-        auto gridNode = gridNodeVec.at(i);
+        for(int j = 0; j <= numLatDivisions; ++j)
+        {
+            QStringList stationRow;
 
-        QStringList stationRow;
+            // The station id
+            stationRow.push_back(QString::number(station++));
 
-        // The station id
-        stationRow.push_back(QString::number(i));
+            // The latitude and longitude
+            stationRow.push_back(QString::number(latMin + j*latStep, 'f', 6));
+            stationRow.push_back(QString::number(lonMin + i*lonStep, 'f', 6));
 
-        auto screenPoint = gridNode->getPoint();
-
-        // The latitude and longitude
-        auto longitude = theVisualizationWidget->getLongFromScreenPoint(screenPoint,mapCanvas);
-        auto latitude = theVisualizationWidget->getLatFromScreenPoint(screenPoint,mapCanvas);
-
-        stationRow.push_back(QString::number(latitude));
-        stationRow.push_back(QString::number(longitude));
-
-        gridData.push_back(stationRow);
+            gridData.push_back(stationRow);
+        }
     }
 
     return gridData;
@@ -604,6 +625,327 @@ QVector<QStringList> GMWidget::getSingleLocationGridData(void)
     gridData.push_back(stationRow);
 
     return gridData;
+}
+
+
+void GMWidget::setForecastComplete(bool complete)
+{
+    forecastComplete = complete;
+
+    for (int i = firstForecastTab; i < theTabWidget->count(); ++i)
+        theTabWidget->setTabEnabled(i, complete);
+
+    this->updateRunButton();
+
+    // don't leave the user on a tab just disabled
+    if (!complete && theTabWidget->currentIndex() >= firstForecastTab)
+        theTabWidget->setCurrentIndex(firstForecastTab - 1);
+}
+
+
+void GMWidget::updateRunButton(void)
+{
+    m_runButton->setEnabled(forecastComplete && !hazardRunning && scenarioSelectWidget->isRunnable());
+}
+
+
+void GMWidget::showRunCompleteDialog(bool success, const QString& message)
+{
+    // the hazard simulation (incl. any record download) has ended
+    hazardRunning = false;
+    this->updateRunButton();
+
+    QMessageBox msgBox(this);
+    msgBox.setWindowTitle("Earthquake Event Generation");
+
+    if (success)
+    {
+        // EventGrid.csv in output dir when records downloaded, else only the IMs one
+        QString outputDir = m_appConfig->getOutputDirectoryPath() + QDir::separator();
+        QString eventFile = outputDir + "EventGrid.csv";
+        if (!QFile::exists(eventFile))
+            eventFile = outputDir + "IMs" + QDir::separator() + "EventGrid.csv";
+
+        msgBox.setIcon(QMessageBox::Information);
+        msgBox.setText("Run Hazard Simulation complete: Success");
+        msgBox.setInformativeText("Event file saved: " + QDir::toNativeSeparators(eventFile));
+    }
+    else
+    {
+        msgBox.setIcon(QMessageBox::Warning);
+        msgBox.setText("Run Hazard Simulation complete: Failure");
+        msgBox.setInformativeText(message + "\n\nSee the program output for details.");
+    }
+
+    msgBox.exec();
+}
+
+
+QList<QPushButton*> GMWidget::getToolButtons(void)
+{
+    return {m_loadButton, m_saveButton, erfWidget->getForecastRupScenButton(), m_runButton};
+}
+
+
+void GMWidget::saveToolFile(void)
+{
+    QString fileName = QFileDialog::getSaveFileName(this, tr("Save Earthquake Event Generation File"), "", "JSON file (*.json)");
+    if (fileName.isEmpty())
+        return;
+
+    QJsonObject jsonObj;
+    jsonObj["Tool"] = "Earthquake Event Generation";
+
+    auto pathToInputDir = m_appConfig->getInputDirectoryPath() + QDir::separator();
+    auto pathToOutputDir = m_appConfig->getOutputDirectoryPath() + QDir::separator();
+
+    // Sites tab: site definition (as used in runScenarioForecast) + Vs30, Z1pt0, Z2pt5
+    // for single location & grid only the definition is saved, SiteFile.csv is created
+    // from it (grid on map) each time the rupture scenarios are forecast
+    QJsonObject siteObj;
+    if (siteWidget->siteConfig()->getType() == SiteConfig::SiteType::UserCSV)
+    {
+        siteObj["Type"] = "UserCSV";
+        siteObj["input_file"] = siteWidget->siteConfigWidget()->getCsvSiteWidget()->getPathToComponentFile();
+        siteObj["filter"] = siteWidget->siteConfigWidget()->getFilter();
+    }
+    else
+    {
+        siteWidget->siteConfig()->outputToJSON(siteObj);
+    }
+    siteWidget->outputToJson(siteObj);
+    jsonObj["Site"] = siteObj;
+
+    // Rupture tab + siteFile: the site model created by ScenarioForecast.py when the
+    // rupture scenarios were forecast
+    QJsonObject ruptureObj;
+    erfWidget->outputToJSON(ruptureObj);
+    // OpenQuake ERF: outputToJSON writes only the source file name, keep its full path
+    QString openQuakeSourceFile = erfWidget->getOpenQuakeSourceFile();
+    if (!openQuakeSourceFile.isEmpty())
+        ruptureObj["openQuakeSourceFile"] = QFileInfo(openQuakeSourceFile).absoluteFilePath();
+    QString pathToSiteModelFile = pathToInputDir + "SimCenterSiteModel.csv";
+    if (forecastComplete && QFile::exists(pathToSiteModelFile))
+        ruptureObj["siteFile"] = pathToSiteModelFile;
+    jsonObj["Rupture"] = ruptureObj;
+
+    QJsonObject scenarioObj;
+    scenarioSelectWidget->outputToJSON(scenarioObj);
+
+    // ruptures created by ScenarioForecast.py; users can copy this file elsewhere to keep it
+    QString pathToRupFile = pathToOutputDir + "RupFile.geojson";
+    if (forecastComplete && QFile::exists(pathToRupFile))
+        scenarioObj["sourceFile"] = pathToRupFile;
+    jsonObj["Scenario"] = scenarioObj;
+
+    // same Event object as written to EQHazardConfiguration.json in runHazardSimulation
+    QJsonObject eventObj;
+    if (!groundMotionModelsWidget->outputToJSON(eventObj)
+        || !groundFailureWidget->outputToJSON(eventObj)
+        || !m_selectionWidget->outputToJSON(eventObj))
+    {
+        this->errorMessage("Earthquake Event Generation - file not saved, see errors above");
+        return;
+    }
+    jsonObj["Event"] = eventObj;
+
+    QFile file(fileName);
+    if (!file.open(QFile::WriteOnly | QFile::Text))
+    {
+        this->errorMessage(QString("Cannot write file %1: %2").arg(fileName, file.errorString()));
+        return;
+    }
+    file.write(QJsonDocument(jsonObj).toJson(QJsonDocument::Indented));
+    file.close();
+
+    this->statusMessage("Earthquake Event Generation - saved " + fileName);
+}
+
+
+void GMWidget::loadToolFile(void)
+{
+    QString fileName = QFileDialog::getOpenFileName(this, tr("Open Earthquake Event Generation File"), "", "JSON file (*.json)");
+    if (fileName.isEmpty())
+        return;
+
+    QJsonObject jsonObj = this->loadJsonFile(fileName);
+    if (jsonObj.isEmpty())
+    {
+        this->errorMessage("Earthquake Event Generation - could not read " + fileName);
+        return;
+    }
+
+    // saveToolFile writes the tool name and an object for each section
+    if (jsonObj["Tool"].toString() != "Earthquake Event Generation")
+    {
+        this->errorMessage("Earthquake Event Generation - " + fileName + " is not an Earthquake Event Generation file (no \"Tool\": \"Earthquake Event Generation\")");
+        return;
+    }
+    for (const QString& section : {"Site", "Rupture", "Scenario", "Event"})
+    {
+        if (!jsonObj[section].isObject())
+        {
+            this->errorMessage("Earthquake Event Generation - " + fileName + " has no \"" + section + "\" object");
+            return;
+        }
+    }
+
+    // each tab reads its part, stop at the first tab with a problem in its input
+    auto inputTab = [this, &fileName](SimCenterWidget* tab, QJsonObject& tabObj, const QString& tabName) -> bool {
+        if (tab->inputFromJSON(tabObj))
+            return true;
+        this->errorMessage("Earthquake Event Generation - loading " + fileName + " stopped, invalid input for the " + tabName + " tab");
+        return false;
+    };
+
+    QJsonObject siteObj = jsonObj["Site"].toObject();
+    if (!this->inputSiteFromJSON(siteObj))
+    {
+        this->errorMessage("Earthquake Event Generation - loading " + fileName + " stopped, invalid input for the Sites tab");
+        return;
+    }
+
+    QJsonObject ruptureObj = jsonObj["Rupture"].toObject();
+    if (!inputTab(erfWidget, ruptureObj, "Earthquake Rupture"))
+        return;
+    if (ruptureObj.contains("openQuakeSourceFile"))
+    {
+        // e.g. a file on another machine, leave the source file as it is
+        QString openQuakeSourceFile = ruptureObj["openQuakeSourceFile"].toString();
+        if (QFileInfo::exists(openQuakeSourceFile))
+            erfWidget->setOpenQuakeSourceFile(openQuakeSourceFile);
+        else
+            this->errorMessage("Earthquake Rupture: OpenQuake source file not found, input not changed: " + openQuakeSourceFile);
+    }
+
+    QJsonObject eventObj = jsonObj["Event"].toObject();
+    if (!inputTab(groundMotionModelsWidget, eventObj, "Ground Motion Models")
+        || !inputTab(groundFailureWidget, eventObj, "Ground Failure")
+        || !inputTab(m_selectionWidget, eventObj, "Record Selection"))
+        return;
+
+    // forecast results (site model & ruptures) back in the work dir, the scenario
+    // tables are filled from them, so the scenario selection is read after this
+    QJsonObject scenarioObj = jsonObj["Scenario"].toObject();
+    QString loadedMsg = "Earthquake Event Generation - loaded " + fileName;
+    if (this->restoreForecastResults(ruptureObj, scenarioObj))
+        loadedMsg += "; forecast results restored from " + scenarioObj["sourceFile"].toString();
+    else
+        loadedMsg += "; no forecast results restored, run Forecast Rupture Scenarios";
+
+    if (!inputTab(scenarioSelectWidget, scenarioObj, "Scenario Selection"))
+        return;
+
+    this->statusMessage(loadedMsg);
+}
+
+
+bool GMWidget::inputSiteFromJSON(QJsonObject& siteObj)
+{
+    // mirror of the Sites part of saveToolFile: the user CSV file & filter, or the
+    // single location / grid (SiteConfig), then Vs30, Z1pt0 & Z2pt5 (GMSiteWidget)
+    QString type = siteObj["Type"].toString();
+    if (type == "UserCSV")
+    {
+        if (!siteObj["input_file"].isString() || (siteObj.contains("filter") && !siteObj["filter"].isString()))
+        {
+            this->errorMessage("Sites: \"UserCSV\" needs an \"input_file\" and a \"filter\" string");
+            return false;
+        }
+        siteWidget->siteConfig()->setType(SiteConfig::SiteType::UserCSV);
+
+        // e.g. a file on another machine, leave the site file as it is
+        QString inputFile = siteObj["input_file"].toString();
+        if (!QFileInfo::exists(inputFile))
+        {
+            this->errorMessage("Sites: site file not found, input not changed: " + inputFile);
+        }
+        else
+        {
+            QJsonObject appData;
+            appData["soilGridParametersFile"] = inputFile;
+            if (siteObj.contains("filter"))
+                appData["filter"] = siteObj["filter"];
+            QJsonObject appObj;
+            appObj["ApplicationData"] = appData;
+            if (!siteWidget->siteConfigWidget()->getCsvSiteWidget()->inputAppDataFromJSON(appObj))
+                return false;
+        }
+    }
+    else if (siteObj.contains("Type") && !siteWidget->siteConfig()->inputFromJSON(siteObj))
+    {
+        this->errorMessage("Sites: invalid site input, \"Type\" needs to be SingleLocation, Grid or UserCSV, with a latitude in [-90,90], "
+                           "a longitude in [-180,180], and for a grid Min < Max and at least 1 division");
+        return false;
+    }
+
+    // a loaded grid is a defined grid, the forecast creates SiteFile.csv from it
+    if (type == "Grid")
+        siteWidget->siteConfigWidget()->getSiteGridWidget()->setGridCreated(true);
+
+    QString errMsg;
+    if (!siteWidget->inputFromJson(siteObj, errMsg))
+    {
+        this->errorMessage("Sites: " + errMsg);
+        return false;
+    }
+
+    return true;
+}
+
+
+bool GMWidget::restoreForecastResults(QJsonObject& ruptureObj, QJsonObject& scenarioObj)
+{
+    // saveToolFile writes the forecast result files only when a forecast was run
+    QString siteModelFile = ruptureObj["siteFile"].toString();
+    QString rupFile = scenarioObj["sourceFile"].toString();
+    QJsonObject eqRupObj = ruptureObj["Scenario"].toObject()["EqRupture"].toObject();
+
+    if (siteModelFile.isEmpty() || rupFile.isEmpty() || eqRupObj.isEmpty())
+        return false;
+
+    if (!QFile::exists(siteModelFile) || !QFile::exists(rupFile))
+    {
+        this->errorMessage("Earthquake Event Generation - the forecast result files " + siteModelFile + " and/or " + rupFile + " no longer exist");
+        return false;
+    }
+
+    auto pathToInputDir = m_appConfig->getInputDirectoryPath() + QDir::separator();
+    auto pathToOutputDir = m_appConfig->getOutputDirectoryPath() + QDir::separator();
+    QDir().mkpath(pathToInputDir);
+    QDir().mkpath(pathToOutputDir);
+
+    // copy file to the work dir, nothing to do if it is already there
+    auto copyToWorkDir = [this](const QString& source, const QString& dest) -> bool {
+        if (QFileInfo(source).canonicalFilePath() == QFileInfo(dest).canonicalFilePath())
+            return true;
+        if (QFile::exists(dest))
+            QFile::remove(dest);
+        if (!QFile::copy(source, dest)) {
+            this->errorMessage("Earthquake Event Generation - could not copy " + source + " to " + dest);
+            return false;
+        }
+        return true;
+    };
+
+    if (!copyToWorkDir(siteModelFile, pathToInputDir + "SimCenterSiteModel.csv")
+        || !copyToWorkDir(rupFile, pathToOutputDir + "RupFile.geojson"))
+        return false;
+
+    // EQRupture.json is written by GMERFWidget::run_button_pressed from the Rupture tab
+    QFile eqRupFile(pathToOutputDir + "EQRupture.json");
+    if (!eqRupFile.open(QFile::WriteOnly | QFile::Text))
+    {
+        this->errorMessage("Earthquake Event Generation - cannot write " + eqRupFile.fileName());
+        return false;
+    }
+    eqRupFile.write(QJsonDocument(eqRupObj).toJson(QJsonDocument::Indented));
+    eqRupFile.close();
+
+    // show the ruptures on the map and fill the scenario selection tables
+    erfWidget->processRuptureScenarioResults();
+
+    return true;
 }
 
 
@@ -951,8 +1293,6 @@ void GMWidget::runHazardSimulation(void)
 
 void GMWidget::handleProcessFinished()
 {
-    this->m_runButton->setEnabled(true);
-
 //    if(exitStatus == QProcess::ExitStatus::CrashExit)
 //    {
 //        QString errText("Error, the process running the hazard simulation script crashed");
@@ -975,8 +1315,6 @@ void GMWidget::handleProcessFinished()
     if (m_selectionconfig->getDatabase().size() == 0)
     {
         // ground motion selection is not requested -> completed the job
-        this->statusMessage("The folder containing the results: "+m_appConfig->getOutputDirectoryPath() + "\n");
-        this->statusMessage("Earthquake hazard simulation complete.\n");
         simulationComplete = true;
         // Saving the event grid path
         auto eventGridFile = m_appConfig->getOutputDirectoryPath() + QDir::separator() + QString("EventGrid.csv");
@@ -986,9 +1324,18 @@ void GMWidget::handleProcessFinished()
         QString errMsg;
         auto res = this->processDownloadedRecords(errMsg);
         if(res != 0)
+        {
             this->errorMessage("Failed to process event grid file with the following error: " + errMsg);
+        }
+        else
+        {
+            this->statusMessage("The folder containing the results: "+m_appConfig->getOutputDirectoryPath() + "\n");
+            this->statusMessage("Earthquake hazard simulation complete.\n");
+        }
 
         this->getProgressDialog()->hideProgressBar();
+
+        this->showRunCompleteDialog(res == 0, errMsg);
 
         return;
     }
@@ -1009,6 +1356,7 @@ void GMWidget::handleProcessFinished()
         QString errText("Error downloading the ground motion records");
         this->errorMessage(errText);
         this->getProgressDialog()->hideProgressBar();
+        this->showRunCompleteDialog(false, errText);
     }
 
 }
@@ -1017,10 +1365,12 @@ void GMWidget::handleProcessFinished()
 void GMWidget::handleProcessStarted(void)
 {
     this->statusMessage("Running script in the background");
-    this->m_runButton->setEnabled(false);
+    hazardRunning = true;
+    this->updateRunButton();
 }
 
 void GMWidget::clear(){
+    this->setForecastComplete(false);
     siteWidget->clear();
     erfWidget->clear();
     scenarioSelectWidget->clear();
@@ -1485,6 +1835,7 @@ int GMWidget::parseDownloadedRecords(QString zipFile)
     {
         QString errMsg = "Error in unziping the downloaded ground motion files";
         this->errorMessage(errMsg);
+        this->showRunCompleteDialog(false, errMsg);
         return -1;
     }
 
@@ -1496,6 +1847,7 @@ int GMWidget::parseDownloadedRecords(QString zipFile)
     if(res1 != 0)
     {
         this->errorMessage(errMsg);
+        this->showRunCompleteDialog(false, errMsg);
         return -1;
     }
 
@@ -1516,6 +1868,7 @@ int GMWidget::parseDownloadedRecords(QString zipFile)
         }
 
         this->errorMessage(errMsg);
+        this->showRunCompleteDialog(false, errMsg);
         return res;
     }
 
@@ -1523,6 +1876,7 @@ int GMWidget::parseDownloadedRecords(QString zipFile)
     if(res2 != 0)
     {
         this->errorMessage("Failed to process event grid file with the following error: " + errMsg);
+        this->showRunCompleteDialog(false, errMsg);
         return res2;
     }
 
@@ -1538,6 +1892,8 @@ int GMWidget::parseDownloadedRecords(QString zipFile)
     emit outputDirectoryPathChanged(m_appConfig->getOutputDirectoryPath(), eventGridFile);
 
     this->getProgressDialog()->hideProgressBar();
+
+    this->showRunCompleteDialog(true);
 
     return 0;
 }
@@ -1658,6 +2014,12 @@ void GMWidget::runScenarioForecast(void)
 
     auto pathToInputDir = m_appConfig->getInputDirectoryPath();
     auto pathToOutputDir = m_appConfig->getOutputDirectoryPath();
+    this->setForecastComplete(false);
+
+    // rupture selections (scenario specific source & rupture, monte carlo range) and
+    // tables refer to the old ruptures; tables are refilled when the forecast completes
+    scenarioSelectWidget->clear();
+
     QDir inputDir(pathToInputDir);
     inputDir.removeRecursively();
     QDir outputDir(pathToOutputDir);
@@ -1728,7 +2090,7 @@ void GMWidget::runScenarioForecast(void)
         if(type == SiteConfig::SiteType::Single)
             gridData=getSingleLocationGridData();
         else if(type == SiteConfig::SiteType::Grid)
-            gridData=getUserGridData();
+            gridData=getSiteGridData();
 
         CSVReaderWriter csvTool;
 

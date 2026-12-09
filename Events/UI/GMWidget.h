@@ -67,6 +67,7 @@ class GroundFailureWidget;
 
 class QPushButton;
 class QStatusBar;
+class QTabWidget;
 
 class GMWidget : public SimCenterAppWidget
 {
@@ -89,6 +90,9 @@ public:
 
     GmAppConfig *appConfig() const;
 
+    // Load & Save buttons, connected here, placed by ToolDialog beside Close
+    QList<QPushButton*> getToolButtons(void);
+
 signals:
     void locationsChanged(void);
     void sceneViewChanged(void);
@@ -104,6 +108,10 @@ public slots:
     void runHazardSimulation(void);
 
     void runScenarioForecast(void);
+
+    // Save / load the tool's tab settings to / from a JSON file
+    void saveToolFile(void);
+    void loadToolFile(void);
 
     // Handles the results when the user is finished
     void handleProcessFinished();
@@ -133,7 +141,13 @@ private:
 
     QJsonObject loadJsonFile(const QString& filePath);
 
-    QVector<QStringList> getUserGridData(void);
+    // put the saved forecast results back in the work dir and fill the scenario tables, true if done
+    bool restoreForecastResults(QJsonObject& ruptureObj, QJsonObject& scenarioObj);
+
+    // the Sites part of a saved tool file, mirror of saveToolFile
+    bool inputSiteFromJSON(QJsonObject& siteObj);
+
+    QVector<QStringList> getSiteGridData(void);
     QVector<QStringList> getSingleLocationGridData(void);
 
     PeerNgaWest2Client peerClient;
@@ -150,6 +164,8 @@ private:
     GMERFWidget *erfWidget = nullptr;
 
     QPushButton* m_runButton = nullptr;
+    QPushButton* m_loadButton = nullptr;
+    QPushButton* m_saveButton = nullptr;
     //QPushButton* m_settingButton;
     GmAppConfig* m_appConfig = nullptr;
 
@@ -165,7 +181,23 @@ private:
     void setupConnections();
     void initAppConfig();
 
+    // forecast results (site model, ruptures) in work dir are from this session;
+    // Scenario Selection and following tabs only enabled when they are
+    void setForecastComplete(bool complete);
+
+    // dialog at the end of Run Hazard Simulation: success & event file, or failure & message
+    void showRunCompleteDialog(bool success, const QString& message = QString());
+
+    // Run Hazard Simulation only enabled when it can be run: forecast results,
+    // a runnable scenario selection & no hazard simulation (incl. record download) running
+    void updateRunButton(void);
+    bool hazardRunning = false;
+
+    QTabWidget* theTabWidget = nullptr;
+    int firstForecastTab = 0; // index of Scenario Selection tab
+
     bool simulationComplete;
+    bool forecastComplete = false;
     QVector<GroundMotionStation> stationList;
 
     int processDownloadedRecords(QString& errorMessage);
