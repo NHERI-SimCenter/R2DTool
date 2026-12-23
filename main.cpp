@@ -40,6 +40,7 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 #include "GoogleAnalytics.h"
 #include "MainWindowWorkflowApp.h"
 #include "WorkflowAppR2D.h"
+#include "QGISVisualizationWidget.h"
 
 #ifdef INCLUDE_USER_PASS
 #include "R2DUserPass.h"
@@ -53,6 +54,7 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 #include <QFile>
 #include <QObject>
 #include <QOpenGLWidget>
+#include <QPointer>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTextStream>
@@ -154,12 +156,20 @@ int main(int argc, char *argv[])
     TapisV3 *theRemoteService = new TapisV3(tenant, storage, &dirName);        
 
 
+    // The visualization widget contains QGIS and is not deleted with the main window.
+    // Delete it after the main window (declared below) and before the application
+    struct VisualizationCleanup {
+        QPointer<QWidget> widget;
+        ~VisualizationCleanup() { delete widget; }
+    } visualizationCleanup;
+
     // Create the main window
     WorkflowAppR2D *theInputApp = new WorkflowAppR2D(theRemoteService);
     MainWindowWorkflowApp w(QString("R2D: Regional Resilience Determination Tool"), theInputApp, theRemoteService, 0, true);
 
     // Create the  menu bar and actions to run the examples
     theInputApp->initialize();
+    visualizationCleanup.widget = theInputApp->getVisualizationWidget();
 
     QString aboutTitle = "About the SimCenter R2D Application"; // this is the title displayed in the on About dialog
     QString aboutSource = ":/resources/docs/textAboutR2D.html";  // this is an HTML file stored under resources

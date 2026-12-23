@@ -32,6 +32,56 @@ find_package(Qt6 REQUIRED COMPONENTS
 
 find_package(Qt6Keychain REQUIRED)
 
+# ---- QGIS ----
+# Leave QGIS_ROOT empty to use the QGIS built in ../QGIS. Set it to use a prebuilt QGIS:
+#   ${QGIS_ROOT}/QGIS.app            official QGIS app (macOS)
+#   ${QGIS_ROOT}/include/source      headers from the matching QGIS source tag
+#   ${QGIS_ROOT}/include/generated   qgsconfig.h, qgis_*.h and ui/ui_*.h
+set(QGIS_ROOT "" CACHE PATH "Prebuilt QGIS to use instead of ../QGIS")
+set(QGIS_DEPS_INCLUDE_DIR "" CACHE PATH "Headers of the libraries QGIS depends on (GDAL, ...), used with QGIS_ROOT")
+
+if(QGIS_ROOT AND NOT APPLE)
+  message(FATAL_ERROR "QGIS_ROOT is only supported on macOS so far")
+endif()
+
+if(QGIS_ROOT)
+  set(QGIS_FRAMEWORKS "${QGIS_ROOT}/QGIS.app/Contents/Frameworks")
+
+  # The QGIS app brings its own Qt. Link to that one, as a second copy of Qt in
+  # the process would crash; the installed Qt only provides headers and tools.
+  file(GLOB qgis_qtcore "${QGIS_FRAMEWORKS}/libQt6Core.${Qt6_VERSION}.dylib")
+  if(NOT qgis_qtcore)
+    message(FATAL_ERROR "Qt ${Qt6_VERSION} is not the version used by ${QGIS_ROOT}/QGIS.app")
+  endif()
+
+  get_property(imported_targets DIRECTORY PROPERTY IMPORTED_TARGETS)
+  foreach(lib IN LISTS imported_targets)
+    get_target_property(lib_type ${lib} TYPE)
+    if(lib MATCHES "^Qt6::(.+)$" AND lib_type STREQUAL "SHARED_LIBRARY")
+      set(dylib "${QGIS_FRAMEWORKS}/libQt6${CMAKE_MATCH_1}.dylib")
+    elseif(lib MATCHES "^(Qt6Keychain::)?qt6keychain$" AND lib_type STREQUAL "SHARED_LIBRARY")
+      set(dylib "${QGIS_FRAMEWORKS}/libqt6keychain.dylib")
+    else()
+      continue()
+    endif()
+    if(NOT EXISTS "${dylib}")
+      message(STATUS "${lib} is not part of QGIS.app")
+      continue()
+    endif()
+    get_target_property(configs ${lib} IMPORTED_CONFIGURATIONS)
+    set_target_properties(${lib} PROPERTIES FRAMEWORK FALSE IMPORTED_LOCATION "${dylib}")
+    foreach(config IN LISTS configs)
+      set_target_properties(${lib} PROPERTIES IMPORTED_LOCATION_${config} "${dylib}")
+    endforeach()
+  endforeach()
+
+  add_compile_options("-F${QT6_INSTALL_PREFIX}/${QT6_INSTALL_LIBS}")
+
+  set(QCA_LIBRARY "${QGIS_FRAMEWORKS}/libqca.dylib")
+  set(QWT_LIBRARY "${QGIS_FRAMEWORKS}/libqwt.dylib")
+  set(QSCINTILLA_LIBRARY "${QGIS_FRAMEWORKS}/libqscintilla2_qt6.dylib")
+endif()
+
 #qt_standard_project_setup()
 
 set(CMAKE_AUTOMOC ON)
@@ -170,6 +220,11 @@ if(APPLE)
    
         set(QGIS_LIB_DIR "/Users/fmckenna/NHERI/QGIS/build/output/Contents/Frameworks" CACHE PATH "Path to QGIS libs")
         set(QGIS_VERSION "4.1.0" CACHE STRING "QGIS Library version")
+        if(QGIS_ROOT)
+           set(QGIS_LIB_DIR "${QGIS_FRAMEWORKS}")
+           file(STRINGS "${QGIS_ROOT}/include/generated/qgsconfig.h" QGIS_VERSION REGEX "^#define _QGIS_VERSION ")
+           string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" QGIS_VERSION "${QGIS_VERSION}")
+        endif()
         target_link_libraries(${TARGET_NAME} PRIVATE
            "${QGIS_LIB_DIR}/libqgis_app.${QGIS_VERSION}.dylib"
            "${QGIS_LIB_DIR}/libqgis_gui.${QGIS_VERSION}.dylib"

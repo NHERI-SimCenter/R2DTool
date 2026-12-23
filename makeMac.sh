@@ -1,15 +1,23 @@
 #!/bin/bash
 set -euo pipefail
 
-QT=/Users/fmckenna/Qt/6.10.1/macos
-#PREFIX=/Users/fmckenna/NHERI/QGIS/DEPS
+# Prebuilt QGIS: QGIS.app is the official app from qgis.org, include has the headers.
+# QT must be the same version as the Qt inside QGIS.app, CMake checks this
+QGIS_VERSION="4.4.1"
+QT=${HOME}/Qt/6.11.3/macos
+QGIS_ROOT="$(cd .. && pwd)/QGIS-${QGIS_VERSION}"
+QGIS_CONTENTS="${QGIS_ROOT}/QGIS.app/Contents"
 
 PROJECT_NAME="R2D"
 
 CONAN_PROFILE="default"
 BUILD_DIR="build"
 ARCH=""
-PREFIX=$(pwd)/../QGIS/DEPS
+
+# Only headers and CMake files are used from these two, the libraries come from QGIS.app
+PREFIX="$(cd .. && pwd)/QGIS/DEPS"
+VCPKG_INCLUDE="$(cd .. && pwd)/QGIS/build/vcpkg_installed/arm64-osx/include"
+
 RELEASE="NO"
 RELEASE_FLAG="-DNO_RELEASE"
 APPLICATIONS_DIR=$(pwd)/../SimCenterBackendApplications/applications
@@ -64,6 +72,8 @@ echo "Architecture: ${ARCH}"
 echo "Conan profile : ${CONAN_PROFILE}"
 echo "Build directory: ${BUILD_DIR}"
 echo "PREFIX: ${PREFIX}"
+echo "QGIS: ${QGIS_ROOT}"
+echo "Qt: ${QT}"
 echo ""
 
 # Define some helpers to print messages
@@ -79,6 +89,14 @@ msg() {
     echo "$1"
     echo ""
 }
+
+#
+# Check for Qt, QGIS and the headers
+#
+
+for dir in "${QT}" "${QGIS_CONTENTS}/Frameworks" "${QGIS_ROOT}/include/source" "${QGIS_ROOT}/include/generated" "${QGIS_ROOT}/include/deps/Qsci" "${PREFIX}/include" "${VCPKG_INCLUDE}"; do
+    [[ -d "${dir}" ]] || die "FAIL: ${dir} not found."
+done
 
 #
 # Check for Conan .. 
@@ -131,20 +149,17 @@ fi
 
 echo "Configuring CMake..."
 set +x
-cmake -B "${BUILD_DIR}" -S . \
+# --fresh: do not reuse Qt and QGIS paths remembered from an earlier configure
+cmake --fresh -B "${BUILD_DIR}" -S . \
       -DCMAKE_TOOLCHAIN_FILE="${BUILD_DIR}/conan_toolchain.cmake" \
       -DCMAKE_BUILD_TYPE=Release ${CMAKE_ARCH_FLAG} \
       -DCMAKE_CXX_FLAGS=${RELEASE_FLAG} \
       -DCMAKE_PREFIX_PATH="$QT;$PREFIX" \
-      -DQt6Keychain_DIR=$PREFIX \
-      -DQWT_LIBRARY=$PREFIX/lib/libqwt.dylib \
-      -DQWT_INCLUDE_DIR=$PREFIX/include/qwt \
-      -DQCA_INCLUDE_DIR=$PREFIX/include/Qca-qt6/QtCrypto \
-      -DQCA_LIBRARY=$PREFIX/lib/libqca-qt6.dylib \
-      -DPython_EXECUTABLE=/Users/fmckenna/python_env/python3-qgis/bin/python3 \
-      -DSIP_BUILD_EXECUTABLE=/Users/fmckenna/python_env/python3-qgis/bin/sip-build \
-      -DQSCINTILLA_INCLUDE_DIR=$QT/include \
-      -DQSCINTILLA_LIBRARY=$QT/lib/libqscintilla2_qt6.dylib || die "FAIL: CMake configure failed."
+      -DQGIS_ROOT="${QGIS_ROOT}" \
+      -DQGIS_DEPS_INCLUDE_DIR="${VCPKG_INCLUDE}" \
+      -DQt6Keychain_DIR="$PREFIX/lib/cmake/Qt6Keychain" \
+      -DQCA_INCLUDE_DIR="$PREFIX/include/Qca-qt6/QtCrypto" \
+      -DQSCINTILLA_INCLUDE_DIR="${QGIS_ROOT}/include/deps" || die "FAIL: CMake configure failed."
 
 set -x
 
@@ -169,20 +184,32 @@ APP_DIR="${BUILD_DIR}/${APP_NAME}"
 # and now copy files and exe path changes to get it to run!
 #cd "${BUILD_DIR}"
 
-mkdir "${APP_DIR}/Contents/PlugIns"
-mkdir "${APP_DIR}/Contents/Frameworks"
-cp    "$PREFIX/lib/libqwt.6.dylib"  "${APP_DIR}/Contents/Frameworks"
-xcrun install_name_tool -change libqwt.6.dylib @rpath/libqwt.6.dylib "${APP_DIR}/Contents/MacOS/R2D"
-cp -r ../QGIS/build/output/Contents/PlugIns/* "${APP_DIR}/Contents/PlugIns"
-mkdir -p "${APP_DIR}/Contents/PlugIns/crypto"
-cp    $PREFIX/lib/qca-qt6/crypto/libqca-*.dylib "${APP_DIR}/Contents/PlugIns/crypto/"
-install_name_tool -add_rpath @executable_path/../Frameworks "${APP_DIR}/Contents/MacOS/R2D"
-
 #
-# macdeploy the application
-# 
+# Copy QGIS, and the Qt it was built with, into the app. This replaces macdeployqt,
+# which would add a second copy of Qt.  cp -c clones the files, so on the same
+# disk this is quick and takes no extra space
+#
 
-macdeployqt "${APP_DIR}"
+cp -Rc "${QGIS_CONTENTS}/Frameworks" "${APP_DIR}/Contents/Frameworks"
+cp -Rc "${QGIS_CONTENTS}/Qt6"        "${APP_DIR}/Contents/Qt6"
+
+# plugins, without the Python ones
+mkdir "${APP_DIR}/Contents/PlugIns"
+for plugin in "${QGIS_CONTENTS}/PlugIns/"*; do
+    [[ "$(basename "${plugin}")" == "PyQt6" ]] && continue
+    cp -Rc "${plugin}" "${APP_DIR}/Contents/PlugIns/"
+done
+
+# QGIS and Qt data (qt.conf tells Qt where everything is), without Python
+mkdir -p "${APP_DIR}/Contents/Resources"
+for item in qgis resources translations qt.conf; do
+    cp -Rc "${QGIS_CONTENTS}/Resources/${item}" "${APP_DIR}/Contents/Resources/"
+done
+cp -c "${QGIS_CONTENTS}/MacOS/QtWebEngineProcess" "${APP_DIR}/Contents/MacOS/"
+
+# use the libraries in the app and not those in QGIS_ROOT
+install_name_tool -delete_rpath "${QGIS_CONTENTS}/Frameworks" \
+                  -add_rpath @executable_path/../Frameworks "${APP_DIR}/Contents/MacOS/${PROJECT_NAME}"
 
 #
 # Copy Examples, Databases and Applications now to the app folder
@@ -257,14 +284,17 @@ codesign --force --deep --verbose --timestamp --options=runtime --sign "$appleCr
 # Sign QtWebEngineProcess with its bundled entitlements as --deep on APP overwrites this, making plots appear empty in notarized builds
 #
 
-WEBENGINE_PROCESS="${APP_DIR}/Contents/Frameworks/QtWebEngineCore.framework/Versions/A/Helpers/QtWebEngineProcess.app"
+WEBENGINE_PROCESS="${APP_DIR}/Contents/MacOS/QtWebEngineProcess"
+WEBENGINE_ENTITLEMENTS="${QT}/lib/QtWebEngineCore.framework/Helpers/QtWebEngineProcess.app/Contents/Resources/QtWebEngineProcess.entitlements"
 msg "codesigning ${WEBENGINE_PROCESS}"
-WEBENGINE_ENTITLEMENTS="${WEBENGINE_PROCESS}/Contents/Resources/QtWebEngineProcess.entitlements"
-if [ -f "${WEBENGINE_ENTITLEMENTS}" ]; then
-    codesign --force --timestamp --options=runtime \
-             --entitlements "${WEBENGINE_ENTITLEMENTS}" \
-             --sign "$appleCredential" "${WEBENGINE_PROCESS}" || die "FAIL: QtWebEngineProcess codesign failed."
-fi
+[[ -f "${WEBENGINE_ENTITLEMENTS}" ]] || die "FAIL: ${WEBENGINE_ENTITLEMENTS} not found."
+codesign --force --timestamp --options=runtime \
+         --entitlements "${WEBENGINE_ENTITLEMENTS}" \
+         --sign "$appleCredential" "${WEBENGINE_PROCESS}" || die "FAIL: QtWebEngineProcess codesign failed."
+
+# sign the app itself again (no --deep) as something inside it changed, then check everything
+codesign --force --timestamp --options=runtime --sign "$appleCredential" "$APP_DIR" || die "FAIL: codesign failed."
+codesign --verify --deep --strict --verbose "$APP_DIR" || die "FAIL: codesign verification failed."
 
 #
 # build dmg bundle
