@@ -1,0 +1,113 @@
+name: Build
+
+# R2D CI, following quoFEM's .github/workflows/build.yml.
+#   Step 1: build the app using the same scripts developers use. macOS only for now:
+#           makeMacDEPS.sh gets the official QGIS app and headers (no QGIS build),
+#           makeMac.sh builds R2D with them.
+#   Step 2 (run examples through the app) is still to do.
+
+on:
+  push:
+    branches: [master, qgis4.4-qt6.11]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      common_ref:
+        description: SimCenterCommon branch/tag/sha to build against
+        default: master
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # must be the version of Qt inside QGIS.app, see makeMacDEPS.sh
+  QT_VERSION: 6.11.3
+  QT_MODULES: qtcharts qtwebengine qtwebchannel qtpositioning qt3d qtserialport qtshadertools
+
+jobs:
+  build:
+    name: build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15            # arm64
+            qt_arch: clang_64
+
+    steps:
+      # SimCenter scripts expect sibling folders: R2DTool/ and SimCenterCommon/
+      - name: Checkout R2DTool
+        uses: actions/checkout@v4
+        with:
+          path: R2DTool
+
+      # the qgis4.4-qt6.11 branch needs the same branch of SimCenterCommon until both are merged
+      - name: Checkout SimCenterCommon
+        uses: actions/checkout@v4
+        with:
+          repository: NHERI-SimCenter/SimCenterCommon
+          ref: ${{ github.event.inputs.common_ref || ((github.head_ref || github.ref_name) == 'qgis4.4-qt6.11' && 'qgis4.4-qt6.11') || 'master' }}
+          path: SimCenterCommon
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: ${{ matrix.qt_arch }}
+          modules: ${{ env.QT_MODULES }}
+          cache: true
+          setup-python: false   # keep the Python 3.12 from Setup Python
+
+      - name: Install Conan
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "conan>=2,<3"
+          conan profile detect --force
+          conan profile show
+
+      - name: Cache Conan packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.conan2/p
+          key: conan-${{ matrix.os }}-${{ hashFiles('R2DTool/conanfile2.py') }}
+          restore-keys: conan-${{ matrix.os }}-
+
+      - name: Cache QGIS
+        uses: actions/cache@v4
+        with:
+          path: QGIS-*
+          key: qgis-${{ matrix.os }}-${{ hashFiles('R2DTool/makeMacDEPS.sh') }}
+
+      - name: Set up QGIS (macOS)
+        working-directory: R2DTool
+        run: |
+          QT="$QT_ROOT_DIR" bash ./makeMacDEPS.sh
+          rm -f ../QGIS-*/*.dmg   # 1.8 GB, not needed once set up
+          df -h .
+
+      - name: Build (macOS)
+        working-directory: R2DTool
+        run: QT="$QT_ROOT_DIR" bash ./makeMac.sh
+
+      - name: Package app (macOS)
+        working-directory: R2DTool/build
+        run: tar czf R2D-mac.tgz R2D.app
+
+      - name: Upload app (macOS)
+        uses: actions/upload-artifact@v4
+        with:
+          name: R2D-mac
+          path: R2DTool/build/R2D-mac.tgz
+          retention-days: 7

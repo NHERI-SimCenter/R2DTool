@@ -1,10 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-# Prebuilt QGIS: QGIS.app is the official app from qgis.org, include has the headers.
+# Prebuilt QGIS from qgis.org, run makeMacDEPS.sh once to set it up.
 # QT must be the same version as the Qt inside QGIS.app, CMake checks this
 QGIS_VERSION="4.4.1"
-QT=${HOME}/Qt/6.11.3/macos
+QT="${QT:-${HOME}/Qt/6.11.3/macos}"   # env QT overrides (CI)
 QGIS_ROOT="$(cd .. && pwd)/QGIS-${QGIS_VERSION}"
 QGIS_CONTENTS="${QGIS_ROOT}/QGIS.app/Contents"
 
@@ -14,9 +14,8 @@ CONAN_PROFILE="default"
 BUILD_DIR="build"
 ARCH=""
 
-# Only headers and CMake files are used from these two, the libraries come from QGIS.app
-PREFIX="$(cd .. && pwd)/QGIS/DEPS"
-VCPKG_INCLUDE="$(cd .. && pwd)/QGIS/build/vcpkg_installed/arm64-osx/include"
+# Headers of the libraries in QGIS.app
+PREFIX="${QGIS_ROOT}/DEPS"
 
 RELEASE="NO"
 RELEASE_FLAG="-DNO_RELEASE"
@@ -94,8 +93,8 @@ msg() {
 # Check for Qt, QGIS and the headers
 #
 
-for dir in "${QT}" "${QGIS_CONTENTS}/Frameworks" "${QGIS_ROOT}/include/source" "${QGIS_ROOT}/include/generated" "${QGIS_ROOT}/include/deps/Qsci" "${PREFIX}/include" "${VCPKG_INCLUDE}"; do
-    [[ -d "${dir}" ]] || die "FAIL: ${dir} not found."
+for dir in "${QT}" "${QGIS_CONTENTS}/Frameworks" "${QGIS_ROOT}/include/source" "${QGIS_ROOT}/include/generated" "${PREFIX}/include"; do
+    [[ -d "${dir}" ]] || die "FAIL: ${dir} not found. Install Qt, then run ./makeMacDEPS.sh"
 done
 
 #
@@ -156,10 +155,10 @@ cmake --fresh -B "${BUILD_DIR}" -S . \
       -DCMAKE_CXX_FLAGS=${RELEASE_FLAG} \
       -DCMAKE_PREFIX_PATH="$QT;$PREFIX" \
       -DQGIS_ROOT="${QGIS_ROOT}" \
-      -DQGIS_DEPS_INCLUDE_DIR="${VCPKG_INCLUDE}" \
+      -DQGIS_DEPS_INCLUDE_DIR="${PREFIX}/include" \
       -DQt6Keychain_DIR="$PREFIX/lib/cmake/Qt6Keychain" \
-      -DQCA_INCLUDE_DIR="$PREFIX/include/Qca-qt6/QtCrypto" \
-      -DQSCINTILLA_INCLUDE_DIR="${QGIS_ROOT}/include/deps" || die "FAIL: CMake configure failed."
+      -DQCA_INCLUDE_DIR="$PREFIX/include/QtCrypto" \
+      -DQSCINTILLA_INCLUDE_DIR="$PREFIX/include" || die "FAIL: CMake configure failed."
 
 set -x
 
@@ -221,11 +220,25 @@ mkdir "${APP_DIR}/Contents/MacOS/applications"
 mkdir "${APP_DIR}/Contents/MacOS/applications/opensees"
 mkdir "${APP_DIR}/Contents/MacOS/applications/dakota"
 
-cp     ../R2DExamples/Examples.json "$APP_DIR/Contents/MacOS/Examples"
-cp -fR "${APPLICATIONS_DIR}/performRegionalEventSimulation/regionalWindField/database/historical_storm/"* "${APP_DIR}/Contents/MacOS/Databases"
-cp -fr "${APPLICATIONS_DIR}"/* "${APP_DIR}/Contents/MacOS/applications"
-cp -fr "${pathToOpenSees}"/* "./${APP_DIR}/Contents/MacOS/applications/opensees"
-cp -fr "${pathToDakota}"/*   "./${APP_DIR}/Contents/MacOS/applications/dakota"
+# copy <file or folder contents> <destination>. A release needs them all, otherwise
+# skip what is not there, e.g. in CI build-only job or if no --arch given
+copyToApp() {
+    if [[ -d "$1" ]]; then
+        cp -fR "$1"/* "$2"
+    elif [[ -f "$1" ]]; then
+        cp "$1" "$2"
+    elif [[ "$RELEASE" == "YES" ]]; then
+        die "FAIL: $1 not found."
+    else
+        msg "WARNING: $1 not found, app built without it"
+    fi
+}
+
+copyToApp ../R2DExamples/Examples.json "${APP_DIR}/Contents/MacOS/Examples"
+copyToApp "${APPLICATIONS_DIR}/performRegionalEventSimulation/regionalWindField/database/historical_storm" "${APP_DIR}/Contents/MacOS/Databases"
+copyToApp "${APPLICATIONS_DIR}" "${APP_DIR}/Contents/MacOS/applications"
+copyToApp "${pathToOpenSees:-OpenSees}" "${APP_DIR}/Contents/MacOS/applications/opensees"
+copyToApp "${pathToDakota:-Dakota}" "${APP_DIR}/Contents/MacOS/applications/dakota"
 
 # Check if file exists
 UNWANTED_FILE=unwanted_apps.txt
@@ -247,7 +260,8 @@ done < "$UNWANTED_FILE"
 
 
 if [[ "$RELEASE" != "YES" ]]; then
-    die "Build complete!"
+    msg "Build complete!"
+    exit 0
 fi
 
 # ===============================
