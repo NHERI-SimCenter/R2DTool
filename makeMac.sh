@@ -184,31 +184,119 @@ APP_DIR="${BUILD_DIR}/${APP_NAME}"
 #cd "${BUILD_DIR}"
 
 #
-# Copy QGIS, and the Qt it was built with, into the app. This replaces macdeployqt,
-# which would add a second copy of Qt.  cp -c clones the files, so on the same
-# disk this is quick and takes no extra space
+# macdeployqt copies the libraries R2D links to. These are the ones in QGIS.app, including
+# its Qt. No plugins, as macdeployqt would take those from ${QT} and add a second Qt
 #
 
-cp -Rc "${QGIS_CONTENTS}/Frameworks" "${APP_DIR}/Contents/Frameworks"
-cp -Rc "${QGIS_CONTENTS}/Qt6"        "${APP_DIR}/Contents/Qt6"
+FRAMEWORKS="${APP_DIR}/Contents/Frameworks"
 
-# plugins, without the Python ones
-mkdir "${APP_DIR}/Contents/PlugIns"
+msg "macdeployqt ${APP_DIR}"
+"${QT}/bin/macdeployqt" "${APP_DIR}" -no-plugins || die "FAIL: macdeployqt failed."
+
+#
+# Now copy what else is needed from QGIS.app (cp -c clones the files, so it is quick)
+#
+
+# plugins, without the Python and QML developer ones
+mkdir -p "${APP_DIR}/Contents/PlugIns"
 for plugin in "${QGIS_CONTENTS}/PlugIns/"*; do
-    [[ "$(basename "${plugin}")" == "PyQt6" ]] && continue
+    case "$(basename "${plugin}")" in
+        PyQt6|qmllint|qmlls|qmltooling) continue ;;
+    esac
     cp -Rc "${plugin}" "${APP_DIR}/Contents/PlugIns/"
 done
+cp -Rc "${QGIS_CONTENTS}/Qt6" "${APP_DIR}/Contents/Qt6"
+
+# the ffmpeg libraries in QGIS.app are Intel only, on arm64 Qt uses the darwin media plugin
+LIB_ARCH="${ARCH:-$(uname -m)}"
+if [[ "${LIB_ARCH}" == "arm64" ]]; then
+    rm -f "${APP_DIR}/Contents/PlugIns/multimedia/libffmpegmediaplugin.dylib"
+fi
 
 # QGIS and Qt data (qt.conf tells Qt where everything is), without Python
 mkdir -p "${APP_DIR}/Contents/Resources"
 for item in qgis resources translations qt.conf; do
     cp -Rc "${QGIS_CONTENTS}/Resources/${item}" "${APP_DIR}/Contents/Resources/"
 done
+# QGIS.app has 800 MB of grids for converting between coordinate systems. Keep only the US ones,
+# without those for heights. PROJ downloads any other when needed, see PROJ_NETWORK in main.cpp
+PROJ_DIR="${APP_DIR}/Contents/Resources/qgis/proj"
+find "${PROJ_DIR}" -name '*.tif' ! -name 'us_*' -delete
+rm -f "${PROJ_DIR}"/us_nga_*.tif "${PROJ_DIR}"/us_noaa_g[0-9]*.tif "${PROJ_DIR}"/us_noaa_geoid*.tif
+
+# no QGIS translations, R2D is English only
+rm -rf "${APP_DIR}/Contents/Resources/qgis/i18n"
+
 cp -c "${QGIS_CONTENTS}/MacOS/QtWebEngineProcess" "${APP_DIR}/Contents/MacOS/"
 
-# use the libraries in the app and not those in QGIS_ROOT
-install_name_tool -delete_rpath "${QGIS_CONTENTS}/Frameworks" \
-                  -add_rpath @executable_path/../Frameworks "${APP_DIR}/Contents/MacOS/${PROJECT_NAME}"
+# QGIS.app only has the Intel version of this file, without the right one web pages (plots) crash
+V8_SNAPSHOT="v8_context_snapshot.${LIB_ARCH}.bin"
+WEB_RESOURCES="${APP_DIR}/Contents/Resources/resources"
+if [[ ! -f "${WEB_RESOURCES}/${V8_SNAPSHOT}" ]]; then
+    cp "${QT}/lib/QtWebEngineCore.framework/Resources/${V8_SNAPSHOT}" "${WEB_RESOURCES}/" || die "FAIL: ${V8_SNAPSHOT} not found in ${QT}."
+fi
+find "${WEB_RESOURCES}" -name 'v8_context_snapshot.*.bin' ! -name "${V8_SNAPSHOT}" -delete
+
+# copy a library from QGIS.app. Some are links, e.g. libQt6Gui.6.dylib -> libQt6Gui.dylib, and
+# must stay links, otherwise the same library is loaded twice and R2D crashes
+copyQGISLib() {
+    local lib="${QGIS_CONTENTS}/Frameworks/$1"
+    rm -f "${FRAMEWORKS}/$1"
+    cp -RPc "${lib}" "${FRAMEWORKS}/$1"
+    if [[ -L "${lib}" ]]; then
+        local target
+        target="$(readlink "${lib}")"
+        [[ -e "${FRAMEWORKS}/${target}" ]] || copyQGISLib "${target}"
+    fi
+}
+
+# names of the libraries needed by all libraries and plugins now in the app
+neededLibs() {
+    find "${FRAMEWORKS}" "${APP_DIR}/Contents/PlugIns" "${APP_DIR}/Contents/Qt6" \
+         -type f \( -name '*.dylib' -o -name '*.so' \) -print0 | xargs -0 otool -L |
+        sed -n 's|^[[:space:]]*@rpath/\([^ ]*\) .*|\1|p' | sort -u
+}
+
+msg "Copying libraries needed by the plugins..."
+set +x
+copyQGISLib mod_spatialite.so     # loaded by name, nothing links to it
+
+# macdeployqt copied links as files, make them links again
+for lib in "${FRAMEWORKS}"/*; do
+    name="$(basename "${lib}")"
+    if [[ ! -L "${lib}" && -L "${QGIS_CONTENTS}/Frameworks/${name}" ]]; then
+        copyQGISLib "${name}"
+    fi
+done
+
+# repeat, as the libraries copied can need others
+added="YES"
+while [[ "${added}" == "YES" ]]; do
+    added="NO"
+    for name in $(neededLibs); do
+        if [[ ! -e "${FRAMEWORKS}/${name}" && -e "${QGIS_CONTENTS}/Frameworks/${name}" ]]; then
+            copyQGISLib "${name}"
+            added="YES"
+        fi
+    done
+done
+
+for name in $(neededLibs); do
+    [[ -e "${FRAMEWORKS}/${name}" ]] || echo "WARNING: ${name} is not in QGIS.app"
+done
+
+# QGIS.app is for Intel and Apple Silicon, keep only the one we build for
+msg "Removing code not for ${LIB_ARCH} from the QGIS libraries..."
+find "${FRAMEWORKS}" "${APP_DIR}/Contents/PlugIns" "${APP_DIR}/Contents/Qt6" "${APP_DIR}/Contents/MacOS/QtWebEngineProcess" \
+     -type f \( -name '*.dylib' -o -name '*.so' -o -name QtWebEngineProcess \) -print0 |
+    xargs -0 -n 1 -P 4 bash -c '
+        archs="$(lipo -archs "$2")" || exit 1
+        case " ${archs} " in
+            " $1 ")   ;;
+            *" $1 "*) lipo "$2" -thin "$1" -output "$2" ;;
+            *)        echo "WARNING: $2 is only for ${archs}" ;;
+        esac' _ "${LIB_ARCH}" || die "FAIL: could not remove other architectures."
+set -x
 
 #
 # Copy Examples, Databases and Applications now to the app folder
@@ -284,12 +372,19 @@ if [ ! -f "$userID" ]; then
     echo "No password & credential file to continue with codesig and App store verification .. done"
     exit 1
 else
-    source userID.sh    
+    set +x   # do not print the password
+    source userID.sh
+    set -x
 fi
 
 #
 # now codesign
 #
+
+# --deep does not look in Contents/Qt6, so sign the libraries there first
+msg "codesigning libraries in ${APP_DIR}/Contents/Qt6"
+find "${APP_DIR}/Contents/Qt6" -type f -name '*.dylib' -print0 |
+    xargs -0 codesign --force --timestamp --options=runtime --sign "$appleCredential" || die "FAIL: codesign of Qt6 libraries failed."
 
 msg "codesigning ${APP_DIR} --deep"    
 codesign --force --deep --verbose --timestamp --options=runtime --sign "$appleCredential" "$APP_DIR" || die "FAIL: codesign failed."
@@ -319,6 +414,9 @@ if [ "${DMG_METHOD}" = "NEW" ]; then
 
     (
         cd "${BUILD_DIR}"
+        # remove what an earlier run left, create-dmg does not overwrite
+        rm -rf app
+        rm -f "R2D_Mac_Download_${ARCH}.dmg" rw.*."R2D_Mac_Download_${ARCH}.dmg"
         mkdir app
         mv "${APP_NAME}" app
         set -x
@@ -356,20 +454,32 @@ fi
 # now xcrun stuff to get it signed and stapled
 #
 
-msg "DMG built .. now uploading to Apple for validation"
+set +x   # do not print the password
 
-xcrun notarytool submit "${BUILD_DIR}/R2D_Mac_Download_${ARCH}.dmg" --apple-id "$appleID" --password "$appleAppPassword" --team-id "$appleCredential"
+DMG="${BUILD_DIR}/R2D_Mac_Download_${ARCH}.dmg"
 
-msg "Manual Mode! ... "
-echo ""
-echo "last command returns id: ID,  wait awhile for apple to verify then check status & log with: "
-echo "   .. info for status and if succesull staple, otherwise look at log file and correct!"
-echo "xcrun notarytool info ID  --apple-id $appleID --password $appleAppPassword --team-id $appleCredential"
-echo "xcrun notarytool log ID --apple-id $appleID --password $appleAppPassword --team-id $appleCredential"
-echo ""
-echo "Finally staple the dmg"
-echo "xcrun stapler staple  ${BUILD_DIR}/R2D_Mac_Download_${ARCH}.dmg"
+msg "DMG built .. uploading to Apple for notarization and waiting (usually a few minutes)"
 
+# --wait blocks until Apple finishes; json output gives the submission id and status
+NOTARY_OUT=$(xcrun notarytool submit "${DMG}" \
+                 --apple-id "$appleID" --password "$appleAppPassword" --team-id "$appleCredential" \
+                 --wait --timeout 1h --output-format json) || die "FAIL: notarytool submit failed."
 
-echo "Release Build complete!"
+NOTARY_ID=$(echo "${NOTARY_OUT}"     | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))')
+NOTARY_STATUS=$(echo "${NOTARY_OUT}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')
+echo "notarization id: ${NOTARY_ID}  status: ${NOTARY_STATUS}"
 
+# exit code alone is not trusted: only an Accepted status counts
+if [[ "${NOTARY_STATUS}" != "Accepted" ]]; then
+    # Apple's log says which binary / entitlement was rejected
+    xcrun notarytool log "${NOTARY_ID}" \
+        --apple-id "$appleID" --password "$appleAppPassword" --team-id "$appleCredential" || true
+    die "FAIL: notarization ${NOTARY_STATUS:-unknown} (id ${NOTARY_ID})"
+fi
+
+msg "Stapling ticket to ${DMG}"
+xcrun stapler staple "${DMG}"   || die "FAIL: stapler staple failed."
+xcrun stapler validate "${DMG}" || die "FAIL: stapler validate failed."
+
+msg "Release Build complete: ${DMG}"
+exit 0
