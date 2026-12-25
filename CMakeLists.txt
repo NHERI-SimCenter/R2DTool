@@ -35,16 +35,32 @@ find_package(Qt6Keychain REQUIRED)
 # ---- QGIS ----
 # Leave QGIS_ROOT empty to use the QGIS built in ../QGIS. Set it to use a prebuilt QGIS:
 #   ${QGIS_ROOT}/QGIS.app            official QGIS app (macOS)
+#   ${QGIS_ROOT}/OSGeo4W             QGIS and libraries from OSGeo4W (Windows)
 #   ${QGIS_ROOT}/include/source      headers from the matching QGIS source tag
 #   ${QGIS_ROOT}/include/generated   qgsconfig.h, qgis_*.h and ui/ui_*.h
 set(QGIS_ROOT "" CACHE PATH "Prebuilt QGIS to use instead of ../QGIS")
 set(QGIS_DEPS_INCLUDE_DIR "" CACHE PATH "Headers of the libraries QGIS depends on (GDAL, ...), used with QGIS_ROOT")
 
-if(QGIS_ROOT AND NOT APPLE)
-  message(FATAL_ERROR "QGIS_ROOT is only supported on macOS so far")
+if(QGIS_ROOT AND NOT APPLE AND NOT WIN32)
+  message(FATAL_ERROR "QGIS_ROOT is only supported on macOS and Windows so far")
 endif()
 
-if(QGIS_ROOT)
+if(QGIS_ROOT AND WIN32)
+  # OSGeo4W brings its own Qt. R2D runs with that one, as a second copy of Qt in
+  # the process would crash, so the installed Qt has to be the same version.
+  set(QGIS_QT "${QGIS_ROOT}/OSGeo4W/apps/Qt6")
+  file(STRINGS "${QGIS_QT}/lib/cmake/Qt6/Qt6ConfigVersionImpl.cmake" qgis_qt_version REGEX "^set\\(PACKAGE_VERSION \"")
+  string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" qgis_qt_version "${qgis_qt_version}")
+  if(NOT qgis_qt_version STREQUAL Qt6_VERSION)
+    message(FATAL_ERROR "Qt ${Qt6_VERSION} is not the version used by QGIS, which is ${qgis_qt_version}")
+  endif()
+
+  set(QCA_LIBRARY "${QGIS_QT}/lib/qca-qt6.lib")
+  set(QWT_LIBRARY "${QGIS_QT}/lib/qwt-qt6.lib")
+  set(QSCINTILLA_LIBRARY "${QGIS_QT}/lib/qscintilla2_qt6.lib")
+endif()
+
+if(QGIS_ROOT AND APPLE)
   set(QGIS_FRAMEWORKS "${QGIS_ROOT}/QGIS.app/Contents/Frameworks")
 
   # The QGIS app brings its own Qt. Link to that one, as a second copy of Qt in
@@ -248,6 +264,17 @@ if(WIN32)
        #    "${QGIS_LIB_DIR}/qgis_core.dll"
        # )
 
+    if(QGIS_ROOT)
+       set(QGIS_LIB_DIR "${QGIS_ROOT}/OSGeo4W/apps/qgis/lib")
+       target_link_libraries(${TARGET_NAME} PRIVATE
+           "${QGIS_LIB_DIR}/qgis_app.lib"
+           "${QGIS_LIB_DIR}/qgis_gui.lib"
+           "${QGIS_LIB_DIR}/qgis_native.lib"
+           "${QGIS_LIB_DIR}/qgis_analysis.lib"
+           "${QGIS_LIB_DIR}/qgis_3d.lib"
+           "${QGIS_LIB_DIR}/qgis_core.lib"
+       )
+    else()
        set(QGIS_LIB_DIR "C:/Users/fmcke/NHERI/QGIS/build/src" CACHE PATH "Path to QGIS libs")
        target_link_libraries(${TARGET_NAME} PRIVATE
            "${QGIS_LIB_DIR}/app/qgis_app.lib"
@@ -255,6 +282,7 @@ if(WIN32)
            "${QGIS_LIB_DIR}/native/qgis_native.lib"
            "${QGIS_LIB_DIR}/core/qgis_core.lib"
        )
+    endif()
 
 
 
