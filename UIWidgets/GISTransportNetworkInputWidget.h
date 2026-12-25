@@ -96,7 +96,8 @@ protected:
     QgsVectorLayer* roadwaysMainLayer = nullptr;
     QgsVectorLayer* tunnelsMainLayer = nullptr;
 
-    void exportLayerToGeoJSON(QgsVectorLayer* layer, QJsonArray& featArray,QString assetType);
+    // returns false if the coordinates cannot be converted
+    bool exportLayerToGeoJSON(QgsVectorLayer* layer, QJsonArray& featArray,QString assetType);
 private:
 //    QLineEdit *roadLengthLineEdit;
 //    QWidget* roadLengthWidget = nullptr;

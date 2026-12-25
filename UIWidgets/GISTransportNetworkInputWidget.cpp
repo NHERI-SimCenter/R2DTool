@@ -42,6 +42,7 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 
 #include <qgslinesymbol.h>
 #include <qgsmarkersymbol.h>
+#include <qgsexception.h>
 
 #include <QFileDialog>
 #include <QSplitter>
@@ -155,17 +156,20 @@ bool GISTransportNetworkInputWidget::copyFiles(QString &destName)
     if(theBridgesWidget->getSelectedLayer() != nullptr){
         QgsVectorLayer* layer = theBridgesWidget->getSelectedLayer();
         QString type = "Bridge";
-        exportLayerToGeoJSON(layer, featuresArray, type);
+        if (!exportLayerToGeoJSON(layer, featuresArray, type))
+            return false;
     }
     if(theRoadwaysWidget->getSelectedLayer() != nullptr){
         QgsVectorLayer* layer = theRoadwaysWidget->getSelectedLayer();
         QString type = "Roadway";
-        exportLayerToGeoJSON(layer, featuresArray, type);
+        if (!exportLayerToGeoJSON(layer, featuresArray, type))
+            return false;
     }
     if(theTunnelsWidget->getSelectedLayer() != nullptr){
         QgsVectorLayer* layer = theTunnelsWidget->getSelectedLayer();
         QString type = "Tunnel";
-        exportLayerToGeoJSON(layer, featuresArray, type);
+        if (!exportLayerToGeoJSON(layer, featuresArray, type))
+            return false;
     }
     combinedGeoJSON.insert("features", featuresArray);
     QString destFile = destFolder + QDir::separator() + tr("simcenter_trnsp_inventory.geojson");
@@ -182,7 +186,7 @@ bool GISTransportNetworkInputWidget::copyFiles(QString &destName)
 
 }
 
-void GISTransportNetworkInputWidget::exportLayerToGeoJSON(QgsVectorLayer* layer, QJsonArray& featArray, QString assetType){
+bool GISTransportNetworkInputWidget::exportLayerToGeoJSON(QgsVectorLayer* layer, QJsonArray& featArray, QString assetType){
     QgsJsonExporter exporter = QgsJsonExporter(layer);
     QgsCoordinateReferenceSystem source_crs = layer->sourceCrs();
     QgsCoordinateReferenceSystem target_crs = QgsCoordinateReferenceSystem("EPSG:4326");
@@ -195,7 +199,12 @@ void GISTransportNetworkInputWidget::exportLayerToGeoJSON(QgsVectorLayer* layer,
             auto newFeat = QgsFeature(feat); // Use the feature copy constructor
             // Do a deep clone of the geometry
             QgsGeometry newGeom = QgsGeometry(feat.geometry().get()->clone());
-            newGeom.transform(QgsCoordinateTransform(source_crs, target_crs, QgsProject::instance()));
+            try {
+                newGeom.transform(QgsCoordinateTransform(source_crs, target_crs, QgsProject::instance()));
+            } catch (const QgsCsException &) {
+                this->errorMessage(QGISVisualizationWidget::transformErrorMessage("layer " + layer->name()));
+                return false;
+            }
             newFeat.setGeometry(newGeom);
             QString featData = exporter.exportFeature(newFeat);
             QJsonDocument doc = QJsonDocument::fromJson(featData.toUtf8());
@@ -218,6 +227,7 @@ void GISTransportNetworkInputWidget::exportLayerToGeoJSON(QgsVectorLayer* layer,
         }
     }
 
+    return true;
 }
 
 

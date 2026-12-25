@@ -143,6 +143,11 @@ int main(int argc, char *argv[])
     *********************************************************************************/
 
 
+    // Only the US grids for converting between coordinate systems come with R2D, let PROJ
+    // download others when needed. Users can turn this off by setting PROJ_NETWORK=OFF
+    if (!qEnvironmentVariableIsSet("PROJ_NETWORK"))
+        qputenv("PROJ_NETWORK", "ON");
+
     // Start the Application
     QgsApplication a( argc, argv, true );
 

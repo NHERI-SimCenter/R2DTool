@@ -68,6 +68,7 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 #include <qgslinesymbol.h>
 #include <qgsgeometryengine.h>
 #include <qgsproject.h>
+#include <qgsexception.h>
 #include <qgsmapcanvas.h>
 
 // Test to remove start
@@ -226,7 +227,12 @@ std::set<QString> HousingUnitAllocationWidget::getCountiesFromBuildingInventory(
         while (countyFeatures.nextFeature(countyFeat))
         {
             auto geom = countyFeat.geometry();
-            geom.get()->transform(coordTrans);
+            try {
+                geom.get()->transform(coordTrans);
+            } catch (const QgsCsException &) {
+                emit emitErrorMsg(QGISVisualizationWidget::transformErrorMessage("the asset layer"));
+                return res;
+            }
             countyFeat.setGeometry(geom);
             countyFeatVec.push_back(countyFeat);
         }
@@ -780,7 +786,12 @@ int HousingUnitAllocationWidget::getParcelFeatures(void)
         auto newParcel = std::make_shared<Parcel>();
 
         auto geom = feat.geometry();
-        geom.get()->transform(ct);
+        try {
+            geom.get()->transform(ct);
+        } catch (const QgsCsException &) {
+            emit emitErrorMsg(QGISVisualizationWidget::transformErrorMessage("layer " + parcelsLayer->name()));
+            return -1;
+        }
         feat.setGeometry(QgsGeometry(geom.get()->clone()));
 
         newParcel->parcelFeat = QgsFeature(feat);
