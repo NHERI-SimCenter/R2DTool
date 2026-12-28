@@ -56,7 +56,7 @@ if(QGIS_ROOT AND WIN32)
   endif()
 
   set(QCA_LIBRARY "${QGIS_QT}/lib/qca-qt6.lib")
-  set(QWT_LIBRARY "${QGIS_QT}/lib/qwt-qt6.lib")
+  set(QWT_LIBRARY "${QGIS_QT}/lib/qwt.lib")
   set(QSCINTILLA_LIBRARY "${QGIS_QT}/lib/qscintilla2_qt6.lib")
 endif()
 
