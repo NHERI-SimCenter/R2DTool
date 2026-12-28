@@ -368,7 +368,11 @@ exit /b 0
     echo :: R2D runs its workflows with your own Python, not the one of QGIS
     echo set "PYTHONHOME="
     echo set "PYTHONPATH="
+    echo :: o4w_env.bat sets it to the Python of QGIS, the workflow would then run its apps with that one
+    echo set "PYTHONEXECUTABLE="
     echo "%%~dp0%PROJECT_NAME%.exe" %%*
+    echo :: the exit code of R2D, e.g. for CI running examples with -t and -o
+    echo exit /b %%ERRORLEVEL%%
 ) > "%BUILD_DIR%\run%PROJECT_NAME%.bat"
 exit /b 0
 
