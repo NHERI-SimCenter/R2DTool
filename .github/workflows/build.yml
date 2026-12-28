@@ -55,6 +55,9 @@ jobs:
           - os: windows-2022        # backend built with MKL from pip
             qt_arch: win64_msvc2022_64
             timeout: 180
+            # Qt 6.11.3 for Windows is in a new layout of download.qt.io (one folder per compiler)
+            # that aqtinstall 3.3.0 from PyPI cannot read; its master can. Back to PyPI once released
+            aqtsource: git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4
 
     steps:
       # SimCenter scripts expect sibling folders: R2DTool/ and SimCenterCommon/
@@ -96,6 +99,7 @@ jobs:
           version: ${{ env.QT_VERSION }}
           arch: ${{ matrix.qt_arch }}
           modules: ${{ env.QT_MODULES }}
+          aqtsource: ${{ matrix.aqtsource }}   # empty: aqtinstall from PyPI
           cache: true
           setup-python: false   # keep the Python 3.12 from Setup Python
 
