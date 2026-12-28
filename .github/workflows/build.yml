@@ -207,6 +207,11 @@ jobs:
             echo "R2D_APP=$GITHUB_WORKSPACE/R2DTool/build/R2D"                         >> "$GITHUB_ENV"
           else
             echo "R2D_APP=$GITHUB_WORKSPACE/R2DTool/build/R2D.app/Contents/MacOS/R2D"  >> "$GITHUB_ENV"
+            # Install Qt points these at the Qt R2D was compiled with. R2D.app runs with the Qt
+            # from QGIS.app in its bundle; plugins from the other Qt load a second Qt and the app
+            # aborts (no Qt platform plugin could be initialized)
+            echo "QT_PLUGIN_PATH="   >> "$GITHUB_ENV"
+            echo "QML2_IMPORT_PATH=" >> "$GITHUB_ENV"
           fi
 
       # Linux runners have no display: a virtual one for the steps that start the app
