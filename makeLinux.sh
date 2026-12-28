@@ -91,7 +91,8 @@ touch main.cpp
 rm -f "${BUILD_DIR}/${PROJECT_NAME}"
 
 msg "Building..."
-cmake --build "${BUILD_DIR}" --parallel "$(nproc)" || die "FAIL: CMake build failed."
+# -k 0: keep going after a failed file, so one build shows all the errors
+cmake --build "${BUILD_DIR}" --parallel "$(nproc)" -- -k 0 || die "FAIL: CMake build failed."
 
 [ -x "${BUILD_DIR}/${PROJECT_NAME}" ] || die "FAIL: ${BUILD_DIR}/${PROJECT_NAME} not produced."
 
