@@ -9,6 +9,8 @@ setlocal
 ::   ..\QGIS-<version>\include\source      headers from the matching QGIS source
 ::   ..\QGIS-<version>\include\generated   headers a QGIS build would generate
 ::   ..\QGIS-<version>\DEPS\include        GDAL, SQLite, QCA and QScintilla headers
+::   ..\QGIS-<version>\packages            the downloaded OSGeo4W packages, kept so the same
+::                                         QGIS can be installed again from them
 ::
 :: Qt itself has to be installed separately, as for the other SimCenter tools.
 :: It has to be the version that comes with QGIS: 6.11.3 for QGIS 4.4.1
@@ -24,6 +26,8 @@ for %%i in ("%~dp0..") do set "QGIS_ROOT=%%~fi\QGIS-%QGIS_VERSION%"
 set "OSGEO=%QGIS_ROOT%\OSGeo4W"
 set "INCLUDE=%QGIS_ROOT%\include"
 set "WORK=%QGIS_ROOT%\work"
+:: the downloaded packages and installer are kept here, as OSGeo4W only offers its current QGIS
+set "DOWNLOADS=%QGIS_ROOT%\packages"
 set "SITE=https://download.osgeo.org/osgeo4w/v2"
 set "PACKAGES=qgis,qgis-devel,qca-qt6-devel,qscintilla-qt6-devel,qwt-qt6-devel,qtkeychain-qt6-devel,gdal-devel,sqlite3-devel"
 
@@ -43,14 +47,15 @@ if exist "%OSGEO%\apps\qgis\lib\qgis_app.lib" if exist "%OSGEO%\apps\qgis\bin\qg
 echo.
 echo --- QGIS, Qt and libraries from OSGeo4W, about 600 MB to download
 echo.
-"%CURL%" -fL --retry 3 -o "%WORK%\osgeo4w-setup.exe" "%SITE%/osgeo4w-setup.exe"
+if not exist "%DOWNLOADS%" mkdir "%DOWNLOADS%"
+"%CURL%" -fL --retry 3 -o "%DOWNLOADS%\osgeo4w-setup.exe" "%SITE%/osgeo4w-setup.exe"
 if errorlevel 1 (
     echo FAIL: could not download the OSGeo4W installer.
     exit /b 1
 )
 
-start /wait "" "%WORK%\osgeo4w-setup.exe" --advanced --autoaccept --quiet-mode --arch x86_64 ^
-    --only-site --site "%SITE%" --root "%OSGEO%" --local-package-dir "%WORK%\packages" ^
+start /wait "" "%DOWNLOADS%\osgeo4w-setup.exe" --advanced --autoaccept --quiet-mode --arch x86_64 ^
+    --only-site --site "%SITE%" --root "%OSGEO%" --local-package-dir "%DOWNLOADS%" ^
     --no-desktop --no-shortcuts --no-startmenu --packages %PACKAGES%
 
 :: the installer does not report failures, so look at what it installed
@@ -72,19 +77,31 @@ if errorlevel 1 (
 )
 
 :: ---- QGIS headers: those of the QGIS application itself are not in OSGeo4W ----
+:: ---- and its QML files, for windeployqt to find the QML modules QGIS uses   ----
 
-if exist "%INCLUDE%\source" goto :have_source
+if exist "%INCLUDE%\source\src\app\qml" goto :have_source
 
 echo.
-echo --- QGIS %QGIS_VERSION% source headers
+echo --- QGIS %QGIS_VERSION% source headers and QML files
 echo.
 "%CURL%" -fL --retry 3 -o "%WORK%\qgis.tgz" "https://github.com/qgis/QGIS/archive/refs/tags/%QGIS_TAG%.tar.gz"
 if errorlevel 1 (
     echo FAIL: could not download the QGIS source.
     exit /b 1
 )
+
+:: a QGIS set up by an earlier version of this script has the headers, only the QML is missing
+if exist "%INCLUDE%\source" (
+    "%TAR%" -xzf "%WORK%\qgis.tgz" -C "%INCLUDE%\source" --strip-components=1 --include=*/src/app/qml/*
+    if errorlevel 1 (
+        echo FAIL: could not extract the QGIS QML files.
+        exit /b 1
+    )
+    goto :have_source
+)
+
 mkdir "%WORK%\source"
-"%TAR%" -xzf "%WORK%\qgis.tgz" -C "%WORK%\source" --strip-components=1 --include=*/src/*.h --include=*/external/*.h --include=*/external/*.hpp
+"%TAR%" -xzf "%WORK%\qgis.tgz" -C "%WORK%\source" --strip-components=1 --include=*/src/*.h --include=*/external/*.h --include=*/external/*.hpp --include=*/src/app/qml/*
 if errorlevel 1 (
     echo FAIL: could not extract the QGIS headers.
     exit /b 1
