@@ -3,6 +3,9 @@ name: Build
 # R2D CI, following quoFEM's .github/workflows/build.yml.
 #   Step 1: build the app using the same scripts developers use, no QGIS build:
 #           macOS:   makeMacDEPS.sh gets the official QGIS app and headers, makeMac.sh builds R2D.
+#           Linux:   makeLinuxDEPS.sh installs QGIS from qgis.org's Ubuntu packages and gets the
+#                    headers, makeLinux.sh builds R2D. Ubuntu 26.04: qgis.org has no QGIS 4 for
+#                    older Ubuntu. R2D is built with Ubuntu's Qt (6.10), the one QGIS uses there.
 #           Windows: makeWinDEPS.bat gets QGIS from OSGeo4W and the headers, makeWin.bat builds
 #                    R2D. The Windows dev build runs with build\runR2D.bat, which sets up the
 #                    OSGeo4W environment (R2D must use only the Qt of OSGeo4W when running).
@@ -34,6 +37,7 @@ concurrency:
 
 env:
   # must be the version of Qt inside QGIS.app and OSGeo4W, see makeMacDEPS.sh and makeWinDEPS.bat
+  # (Linux uses the system Qt, see makeLinuxDEPS.sh)
   QT_VERSION: 6.11.3
   QT_MODULES: qtcharts qtwebengine qtwebchannel qtpositioning qt3d qtserialport qtshadertools
 
@@ -51,6 +55,8 @@ jobs:
         include:
           - os: macos-15            # arm64
             qt_arch: clang_64
+            timeout: 120
+          - os: ubuntu-26.04        # QGIS 4 packages only for Ubuntu 26.04/25.10, x86_64
             timeout: 120
           - os: windows-2022        # backend built with MKL from pip
             qt_arch: win64_msvc2022_64
@@ -94,6 +100,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install Qt
+        if: runner.os != 'Linux'   # Linux: system Qt, installed by makeLinuxDEPS.sh
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
@@ -121,7 +128,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: QGIS-*
-          key: qgis-${{ matrix.os }}-${{ hashFiles(runner.os == 'Windows' && 'R2DTool/makeWinDEPS.bat' || 'R2DTool/makeMacDEPS.sh') }}
+          key: qgis-${{ matrix.os }}-${{ hashFiles(runner.os == 'Windows' && 'R2DTool/makeWinDEPS.bat' || runner.os == 'Linux' && 'R2DTool/makeLinuxDEPS.sh' || 'R2DTool/makeMacDEPS.sh') }}
 
       - name: Set up QGIS (macOS)
         if: runner.os == 'macOS'
@@ -135,6 +142,17 @@ jobs:
         if: runner.os == 'macOS'
         working-directory: R2DTool
         run: QT="$QT_ROOT_DIR" bash ./makeMac.sh
+
+      # apt packages are not cached: makeLinuxDEPS.sh installs them each run, the headers are cached
+      - name: Set up QGIS (Linux)
+        if: runner.os == 'Linux'
+        working-directory: R2DTool
+        run: bash ./makeLinuxDEPS.sh
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        working-directory: R2DTool
+        run: bash ./makeLinux.sh
 
       - name: Locate MSVC (Windows)
         if: runner.os == 'Windows'
@@ -185,9 +203,21 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
             echo "R2D_APP=$(cygpath -w "$GITHUB_WORKSPACE/R2DTool/build/runR2D.bat")" >> "$GITHUB_ENV"
+          elif [ "$RUNNER_OS" = "Linux" ]; then
+            echo "R2D_APP=$GITHUB_WORKSPACE/R2DTool/build/R2D"                         >> "$GITHUB_ENV"
           else
             echo "R2D_APP=$GITHUB_WORKSPACE/R2DTool/build/R2D.app/Contents/MacOS/R2D"  >> "$GITHUB_ENV"
           fi
+
+      # Linux runners have no display: a virtual one for the steps that start the app
+      - name: Virtual display (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y xvfb
+          Xvfb :99 -screen 0 1920x1080x24 > /dev/null 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          # Ubuntu restricts the user namespaces the Qt WebEngine (Chromium) sandbox needs
+          echo "QTWEBENGINE_DISABLE_SANDBOX=1" >> "$GITHUB_ENV"
 
       # QGIS shows a message box if its profile is in use, so each start gets its own new one
       - name: Check app starts
@@ -223,6 +253,13 @@ jobs:
               exit 1
             fi
           fi
+
+      - name: Build backend (Linux)
+        if: runner.os == 'Linux'
+        working-directory: SimCenterBackendApplications
+        run: |
+          sudo apt-get install -y liblapack-dev libblas-dev
+          bash ./makeLinux.sh
 
       - name: Build backend (macOS)
         if: runner.os == 'macOS'
@@ -264,7 +301,7 @@ jobs:
           COMPARE="$SIMCENTER_BACKEND/test/testR2D/compareR2DResults.py"
 
           # run the app, stopped if it hangs: -t does not cover starting the app.
-          # exit code 142 (macOS, perl alarm) or 124 (Windows, timeout) if stopped
+          # exit code 142 (macOS/Linux, perl alarm) or 124 (Windows, timeout) if stopped
           run_app() {
             local limit=$((EXAMPLE_TIMEOUT + 120))
             if [ "$RUNNER_OS" = "Windows" ]; then

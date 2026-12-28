@@ -36,13 +36,29 @@ find_package(Qt6Keychain REQUIRED)
 # Leave QGIS_ROOT empty to use the QGIS built in ../QGIS. Set it to use a prebuilt QGIS:
 #   ${QGIS_ROOT}/QGIS.app            official QGIS app (macOS)
 #   ${QGIS_ROOT}/OSGeo4W             QGIS and libraries from OSGeo4W (Windows)
+#   /usr                             QGIS packages from qgis.org (Linux, see makeLinuxDEPS.sh)
 #   ${QGIS_ROOT}/include/source      headers from the matching QGIS source tag
 #   ${QGIS_ROOT}/include/generated   qgsconfig.h, qgis_*.h and ui/ui_*.h
 set(QGIS_ROOT "" CACHE PATH "Prebuilt QGIS to use instead of ../QGIS")
 set(QGIS_DEPS_INCLUDE_DIR "" CACHE PATH "Headers of the libraries QGIS depends on (GDAL, ...), used with QGIS_ROOT")
 
-if(QGIS_ROOT AND NOT APPLE AND NOT WIN32)
-  message(FATAL_ERROR "QGIS_ROOT is only supported on macOS and Windows so far")
+if(QGIS_ROOT AND UNIX AND NOT APPLE)
+  # The qgis.org packages are built with the distribution's Qt. R2D runs with that one, as a
+  # second copy of Qt in the process would crash, so it must be built with it too.
+  if(NOT Qt6_DIR MATCHES "^/usr/lib/")
+    message(FATAL_ERROR "Qt from ${Qt6_DIR}: R2D must be built with the system Qt (/usr) that QGIS uses, see makeLinuxDEPS.sh")
+  endif()
+  set(QGIS_LIB_DIR "/usr/lib")
+  if(NOT EXISTS "${QGIS_LIB_DIR}/libqgis_app.so")
+    message(FATAL_ERROR "No QGIS libraries in ${QGIS_LIB_DIR}, run makeLinuxDEPS.sh")
+  endif()
+
+  # QCA, QScintilla: the system ones QGIS uses. Set here so cmake/FindQCA.cmake keeps them
+  find_library(QCA_LIBRARY NAMES qca-qt6 REQUIRED)
+  find_path(QCA_INCLUDE_DIR qca.h PATHS /usr/include/Qca-qt6/QtCrypto REQUIRED)
+  find_library(QSCINTILLA_LIBRARY NAMES qscintilla2_qt6 REQUIRED)
+  find_path(QSCINTILLA_INCLUDE_DIR Qsci/qsciglobal.h PATHS /usr/include/${CMAKE_LIBRARY_ARCHITECTURE}/qt6 REQUIRED)
+  set(QWT_LIBRARY "")   # Ubuntu's QGIS is built without Qwt, R2D does not use it
 endif()
 
 if(QGIS_ROOT AND WIN32)
@@ -287,7 +303,18 @@ if(WIN32)
 
 
 endif()
-	
+
+if(UNIX AND NOT APPLE AND QGIS_ROOT)
+    target_link_libraries(${TARGET_NAME} PRIVATE
+        "${QGIS_LIB_DIR}/libqgis_app.so"
+        "${QGIS_LIB_DIR}/libqgis_gui.so"
+        "${QGIS_LIB_DIR}/libqgis_native.so"
+        "${QGIS_LIB_DIR}/libqgis_analysis.so"
+        "${QGIS_LIB_DIR}/libqgis_3d.so"
+        "${QGIS_LIB_DIR}/libqgis_core.so"
+    )
+endif()
+
 # ---- External libs (mirror your .pro, but prefer find_package results) ----
 target_link_libraries(${TARGET_NAME} PRIVATE
   ${QWT_LIBRARY}
