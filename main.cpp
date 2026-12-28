@@ -40,6 +40,7 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 #include "GoogleAnalytics.h"
 #include "MainWindowWorkflowApp.h"
 #include "WorkflowAppR2D.h"
+#include "WorkflowCLI.h"
 #include "QGISVisualizationWidget.h"
 
 #ifdef INCLUDE_USER_PASS
@@ -218,6 +219,14 @@ int main(int argc, char *argv[])
   QString messageBoardURL("https://github.com/orgs/NHERI-SimCenter/discussions/categories/r2d");  
     w.setFeedbackURL(messageBoardURL);
 
+
+    // run an example from the command line: R2D [options] <input.json>, see WorkflowCLI.cpp
+    if (argc > 1) {
+        logToFile = true;
+        w.show();
+        WorkflowCLI cli(&w, theInputApp);
+        return cli.parseAndRun(argc, argv);
+    }
 
     // Move remote interface to a thread
     QThread *thread = new QThread();

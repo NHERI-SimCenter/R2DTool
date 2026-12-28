@@ -108,6 +108,8 @@ public:
 
     LocalApplication *getLocalApp() const;
 
+    bool hasRunResults(const QJsonObject &appJSON) const;
+
 signals:
 
 public slots:  
@@ -126,6 +128,8 @@ public slots:
     void runComplete();
 
 private:
+
+    bool runHasResults = false;   // last run gave results, set in processResults
 
     // Sidebar container selection
     SimCenterComponentSelection *theComponentSelection;

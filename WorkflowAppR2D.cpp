@@ -151,6 +151,7 @@ WorkflowAppR2D::WorkflowAppR2D(RemoteService *theService, QWidget *parent)
     connect(localApp,SIGNAL(processResults(QString&)), this, SLOT(processResults(QString&)));
     connect(localApp,SIGNAL(runComplete()), this,SLOT(runComplete()));
     connect(localApp,SIGNAL(runComplete()), progressDialog, SLOT(hideProgressBar()));
+    connect(localApp,SIGNAL(runComplete()), this, SIGNAL(sendLocalRunComplete()));
     
     connect(localApp,SIGNAL(sendErrorMessage(QString)), this,SLOT(errorMessage(QString)));
     connect(localApp,SIGNAL(sendStatusMessage(QString)), this,SLOT(statusMessage(QString)));
@@ -493,6 +494,10 @@ void WorkflowAppR2D::processResults(QString &resultsDir)
     QApplication::processEvents();
 
     int ok = theResultsWidget->processResults(resultsDir);
+
+    // the results widget also returns 0 when there is no results file, so check for that
+    runHasResults = (ok == 0) && QFile::exists(resultsDir + QDir::separator() + "R2D_results.geojson");
+
     theRunWidget->hide();
 
     if  (ok == 0) {
@@ -775,6 +780,7 @@ void WorkflowAppR2D::setUpForApplicationRun(QString &workingDir, QString &subDir
     //    theAnalysisSelection->copyFiles(templateDirectory);
 
     bool res = false;
+    runHasResults = false;
 
     // Copy the files
     this->statusMessage("Copying files");
@@ -786,6 +792,7 @@ void WorkflowAppR2D::setUpForApplicationRun(QString &workingDir, QString &subDir
     {
         errorMessage("Error in copy files in "+theUQWidget->objectName());
         progressDialog->hideProgressBar();
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     }
 
@@ -794,6 +801,7 @@ void WorkflowAppR2D::setUpForApplicationRun(QString &workingDir, QString &subDir
     {
         errorMessage("Error in copy files in "+theModelingWidget->objectName());
         progressDialog->hideProgressBar();
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     }
 
@@ -802,6 +810,7 @@ void WorkflowAppR2D::setUpForApplicationRun(QString &workingDir, QString &subDir
     {
         errorMessage("Error in copy files in "+theAssetsWidget->objectName());
         progressDialog->hideProgressBar();
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     }
     res = theHazardsWidget->copyFiles(templateDirectory);
@@ -810,6 +819,7 @@ void WorkflowAppR2D::setUpForApplicationRun(QString &workingDir, QString &subDir
         theComponentSelection->displayComponent("HAZ");
         errorMessage("Error in copy files in "+theHazardsWidget->objectName());
         progressDialog->hideProgressBar();
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     }
 
@@ -818,6 +828,7 @@ void WorkflowAppR2D::setUpForApplicationRun(QString &workingDir, QString &subDir
     {
         errorMessage("Error in copy files in "+theAnalysisWidget->objectName());
         progressDialog->hideProgressBar();
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     }
 
@@ -826,6 +837,7 @@ void WorkflowAppR2D::setUpForApplicationRun(QString &workingDir, QString &subDir
     {
         errorMessage("Error in copy files in "+theHazardToAssetWidget->objectName());
         progressDialog->hideProgressBar();
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     }
 
@@ -833,6 +845,7 @@ void WorkflowAppR2D::setUpForApplicationRun(QString &workingDir, QString &subDir
     if(!res) {
         errorMessage("Error in copy files in "+theDamageAndLossWidget->objectName());
         progressDialog->hideProgressBar();
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     }
 
@@ -840,6 +853,7 @@ void WorkflowAppR2D::setUpForApplicationRun(QString &workingDir, QString &subDir
     if(!res) {
         errorMessage("Error in copy files in "+theSystemPerformanceWidget->objectName());
         progressDialog->hideProgressBar();
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     }
 
@@ -847,6 +861,7 @@ void WorkflowAppR2D::setUpForApplicationRun(QString &workingDir, QString &subDir
     if(!res) {
         errorMessage("Error in copy files in "+theRecoveryWidget->objectName());
         progressDialog->hideProgressBar();
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     }        
     
@@ -867,6 +882,7 @@ void WorkflowAppR2D::setUpForApplicationRun(QString &workingDir, QString &subDir
     if (!file.open(QFile::WriteOnly | QFile::Text)) {
         //errorMessage();
         progressDialog->hideProgressBar();
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     }
 
@@ -876,6 +892,7 @@ void WorkflowAppR2D::setUpForApplicationRun(QString &workingDir, QString &subDir
     {
         errorMessage("Error in creating .json input file");
         progressDialog->hideProgressBar();
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     }
 
@@ -1059,6 +1076,12 @@ SystemPerformanceWidget *WorkflowAppR2D::getTheSystemPerformanceWidget() const
 RecoveryWidget *WorkflowAppR2D::getTheRecoveryWidget() const
 {
     return theRecoveryWidget;
+}
+
+
+bool WorkflowAppR2D::hasRunResults(const QJsonObject &) const
+{
+    return runHasResults;
 }
 
 
