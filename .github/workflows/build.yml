@@ -4,7 +4,10 @@ name: Build
 #   Step 1: build the app using the same scripts developers use. macOS only for now:
 #           makeMacDEPS.sh gets the official QGIS app and headers (no QGIS build),
 #           makeMac.sh builds R2D with them.
-#   Step 2 (run examples through the app) is still to do.
+#   Step 2: check the app starts, then run the examples in R2DExamples/ExamplesCI.txt through
+#           the app itself (R2D -t <sec> -o run.json <ex>/input.json) and compare the results
+#           with <ex>/out/R2D_results.geojson using
+#           SimCenterBackendApplications/test/testR2D/compareR2DResults.py
 
 on:
   push:
@@ -15,6 +18,12 @@ on:
     inputs:
       common_ref:
         description: SimCenterCommon branch/tag/sha to build against
+        default: master
+      backend_ref:
+        description: SimCenterBackendApplications branch/tag/sha to run examples with
+        default: master
+      examples_ref:
+        description: R2DExamples branch/tag/sha to run
         default: master
 
 concurrency:
@@ -56,6 +65,20 @@ jobs:
           ref: ${{ github.event.inputs.common_ref || ((github.head_ref || github.ref_name) == 'qgis4.4-qt6.11' && 'qgis4.4-qt6.11') || 'master' }}
           path: SimCenterCommon
 
+      - name: Checkout SimCenterBackendApplications
+        uses: actions/checkout@v4
+        with:
+          repository: NHERI-SimCenter/SimCenterBackendApplications
+          ref: ${{ github.event.inputs.backend_ref || 'master' }}
+          path: SimCenterBackendApplications
+
+      - name: Checkout R2DExamples
+        uses: actions/checkout@v4
+        with:
+          repository: NHERI-SimCenter/R2DExamples
+          ref: ${{ github.event.inputs.examples_ref || 'master' }}
+          path: R2DExamples
+
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -81,7 +104,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.conan2/p
-          key: conan-${{ matrix.os }}-${{ hashFiles('R2DTool/conanfile2.py') }}
+          key: conan-${{ matrix.os }}-${{ hashFiles('R2DTool/conanfile2.py', 'SimCenterBackendApplications/conanfile.py') }}
           restore-keys: conan-${{ matrix.os }}-
 
       - name: Cache QGIS
@@ -111,3 +134,97 @@ jobs:
           name: R2D-mac
           path: R2DTool/build/R2D-mac.tgz
           retention-days: 7
+
+      # ---------------------------------------------------------------------
+      # Step 2: start the app, then run examples through it
+      # ---------------------------------------------------------------------
+
+      # QGIS shows a message box if its profile is in use, so each start gets its own new one
+      - name: Check app starts (macOS)
+        run: |
+          export SIMCENTER_WORKDIR="$RUNNER_TEMP/runs/launch"
+          export QGIS_CUSTOM_CONFIG_PATH="$RUNNER_TEMP/qgis/launch"
+          mkdir -p "$SIMCENTER_WORKDIR" "$QGIS_CUSTOM_CONFIG_PATH"
+          R2DTool/build/R2D.app/Contents/MacOS/R2D > "$SIMCENTER_WORKDIR/app.txt" 2>&1 &
+          pid=$!
+          sleep 60
+          if kill -0 $pid 2>/dev/null; then
+            echo "R2D still running after 60 s"
+            kill $pid
+          else
+            rc=0; wait $pid || rc=$?
+            cat "$SIMCENTER_WORKDIR/app.txt"
+            echo "::error::R2D stopped by itself, exit code $rc"
+            exit 1
+          fi
+
+      - name: Build backend (macOS)
+        working-directory: SimCenterBackendApplications
+        run: |
+          brew install libomp
+          bash ./makeMac.sh
+
+      - name: Python packages for the workflow
+        run: python -m pip install "nheri-simcenter[r2d]>=0.9.52"
+
+      - name: Run examples
+        timeout-minutes: 60
+        env:
+          EXAMPLE_TIMEOUT: 600   # seconds allowed for each example run
+        run: |
+          export SIMCENTER_BACKEND="$GITHUB_WORKSPACE/SimCenterBackendApplications"
+          export SIMCENTER_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          EX_DIR="$GITHUB_WORKSPACE/R2DExamples"
+          APP="$GITHUB_WORKSPACE/R2DTool/build/R2D.app/Contents/MacOS/R2D"
+          COMPARE="$SIMCENTER_BACKEND/test/testR2D/compareR2DResults.py"
+
+          LIST=$(tr -d '\r' < "$EX_DIR/ExamplesCI.txt" | sed -e 's/#.*//' -e '/^[[:space:]]*$/d')
+          [ -n "$LIST" ] || { echo "::error::no examples in ExamplesCI.txt"; exit 1; }
+          echo "Examples:"; echo "$LIST"
+
+          failed=""
+          # list read on fd 3 so the app cannot consume it from stdin
+          while read -r ex opts <&3; do
+            echo "::group::$ex"
+            export SIMCENTER_WORKDIR="$RUNNER_TEMP/runs/$ex"
+            export QGIS_CUSTOM_CONFIG_PATH="$RUNNER_TEMP/qgis/$ex"
+            mkdir -p "$SIMCENTER_WORKDIR" "$QGIS_CUSTOM_CONFIG_PATH"
+            start=$SECONDS
+
+            # app exit code: 0 results, 1 no results (load/run failed), 3 timeout, 4 cannot write output.
+            # -t does not cover starting the app, so perl's alarm stops it if it hangs there (142)
+            rc=0
+            perl -e 'alarm shift; exec @ARGV or die' $((EXAMPLE_TIMEOUT + 120)) \
+              "$APP" -t "$EXAMPLE_TIMEOUT" -o "$SIMCENTER_WORKDIR/run.json" "$EX_DIR/$ex/input.json" || rc=$?
+            echo "$ex: app exit code $rc after $((SECONDS - start)) s"
+
+            results="$SIMCENTER_WORKDIR/LocalWorkDir/tmp.SimCenter/Results"
+            if [ "$rc" = 3 ] || [ "$rc" = 142 ]; then
+              msg="run did not finish in time"
+            elif [ "$rc" != 0 ]; then
+              msg="run produced no results (app exit code $rc)"
+              tail -50 "$results/log.txt" || true
+            elif "$SIMCENTER_PYTHON" "$COMPARE" "$EX_DIR/$ex/out/R2D_results.geojson" "$results/R2D_results.geojson" $opts; then
+              msg=""
+            else
+              msg="results do not match reference"
+            fi
+
+            if [ -z "$msg" ]; then
+              echo "$ex: PASS"
+            else
+              echo "::error::$ex: $msg"
+              failed="$failed $ex"
+            fi
+            echo "::endgroup::"
+          done 3<<< "$LIST"
+          [ -z "$failed" ] || { echo "Failed:$failed"; exit 1; }
+
+      - name: Upload example run directories
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: R2D-examples-macOS
+          path: ${{ runner.temp }}/runs
+          retention-days: 7
+          if-no-files-found: ignore
