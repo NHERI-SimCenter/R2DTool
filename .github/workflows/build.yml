@@ -1,9 +1,11 @@
 name: Build
 
 # R2D CI, following quoFEM's .github/workflows/build.yml.
-#   Step 1: build the app using the same scripts developers use. macOS only for now:
-#           makeMacDEPS.sh gets the official QGIS app and headers (no QGIS build),
-#           makeMac.sh builds R2D with them.
+#   Step 1: build the app using the same scripts developers use, no QGIS build:
+#           macOS:   makeMacDEPS.sh gets the official QGIS app and headers, makeMac.sh builds R2D.
+#           Windows: makeWinDEPS.bat gets QGIS from OSGeo4W and the headers, makeWin.bat builds
+#                    R2D. The Windows dev build runs with build\runR2D.bat, which sets up the
+#                    OSGeo4W environment (R2D must use only the Qt of OSGeo4W when running).
 #   Step 2: check the app starts, then run the examples in R2DExamples/ExamplesCI.txt through
 #           the app itself (R2D -t <sec> -o run.json <ex>/input.json) and compare the results
 #           with <ex>/out/R2D_results.geojson using
@@ -31,7 +33,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # must be the version of Qt inside QGIS.app, see makeMacDEPS.sh
+  # must be the version of Qt inside QGIS.app and OSGeo4W, see makeMacDEPS.sh and makeWinDEPS.bat
   QT_VERSION: 6.11.3
   QT_MODULES: qtcharts qtwebengine qtwebchannel qtpositioning qt3d qtserialport qtshadertools
 
@@ -39,16 +41,20 @@ jobs:
   build:
     name: build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: ${{ matrix.timeout }}
     defaults:
       run:
-        shell: bash
+        shell: bash   # also on Windows (Git Bash); steps needing cmd/pwsh say so
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-15            # arm64
             qt_arch: clang_64
+            timeout: 120
+          - os: windows-2022        # backend built with MKL from pip
+            qt_arch: win64_msvc2022_64
+            timeout: 180
 
     steps:
       # SimCenter scripts expect sibling folders: R2DTool/ and SimCenterCommon/
@@ -111,9 +117,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: QGIS-*
-          key: qgis-${{ matrix.os }}-${{ hashFiles('R2DTool/makeMacDEPS.sh') }}
+          key: qgis-${{ matrix.os }}-${{ hashFiles(runner.os == 'Windows' && 'R2DTool/makeWinDEPS.bat' || 'R2DTool/makeMacDEPS.sh') }}
 
       - name: Set up QGIS (macOS)
+        if: runner.os == 'macOS'
         working-directory: R2DTool
         run: |
           QT="$QT_ROOT_DIR" bash ./makeMacDEPS.sh
@@ -121,14 +128,44 @@ jobs:
           df -h .
 
       - name: Build (macOS)
+        if: runner.os == 'macOS'
         working-directory: R2DTool
         run: QT="$QT_ROOT_DIR" bash ./makeMac.sh
 
+      - name: Locate MSVC (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
+                 -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+                 -property installationPath
+          "VCVARS=$vs\VC\Auxiliary\Build\vcvars64.bat" >> $env:GITHUB_ENV
+          "QT=$env:QT_ROOT_DIR" >> $env:GITHUB_ENV
+
+      # OSGeo4W only offers its current QGIS: makeWinDEPS.bat fails if it has moved on and
+      # nothing is cached. The packages it keeps for reinstalling are not needed here.
+      - name: Set up QGIS (Windows)
+        if: runner.os == 'Windows'
+        working-directory: R2DTool
+        shell: cmd
+        run: |
+          call makeWinDEPS.bat || exit /b 1
+          for /d %%d in (..\QGIS-*) do if exist "%%d\packages" rmdir /s /q "%%d\packages"
+          dir ..
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        working-directory: R2DTool
+        shell: cmd
+        run: call makeWin.bat
+
       - name: Package app (macOS)
+        if: runner.os == 'macOS'
         working-directory: R2DTool/build
         run: tar czf R2D-mac.tgz R2D.app
 
       - name: Upload app (macOS)
+        if: runner.os == 'macOS'
         uses: actions/upload-artifact@v4
         with:
           name: R2D-mac
@@ -139,30 +176,73 @@ jobs:
       # Step 2: start the app, then run examples through it
       # ---------------------------------------------------------------------
 
-      # QGIS shows a message box if its profile is in use, so each start gets its own new one
-      - name: Check app starts (macOS)
+      # how to start the app: R2D_APP is the command; on Windows the script cmd runs, so with \
+      - name: App command
         run: |
-          export SIMCENTER_WORKDIR="$RUNNER_TEMP/runs/launch"
-          export QGIS_CUSTOM_CONFIG_PATH="$RUNNER_TEMP/qgis/launch"
-          mkdir -p "$SIMCENTER_WORKDIR" "$QGIS_CUSTOM_CONFIG_PATH"
-          R2DTool/build/R2D.app/Contents/MacOS/R2D > "$SIMCENTER_WORKDIR/app.txt" 2>&1 &
-          pid=$!
-          sleep 60
-          if kill -0 $pid 2>/dev/null; then
-            echo "R2D still running after 60 s"
-            kill $pid
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            echo "R2D_APP=$(cygpath -w "$GITHUB_WORKSPACE/R2DTool/build/runR2D.bat")" >> "$GITHUB_ENV"
           else
-            rc=0; wait $pid || rc=$?
-            cat "$SIMCENTER_WORKDIR/app.txt"
-            echo "::error::R2D stopped by itself, exit code $rc"
-            exit 1
+            echo "R2D_APP=$GITHUB_WORKSPACE/R2DTool/build/R2D.app/Contents/MacOS/R2D"  >> "$GITHUB_ENV"
+          fi
+
+      # QGIS shows a message box if its profile is in use, so each start gets its own new one
+      - name: Check app starts
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then p() { cygpath -m "$1"; }; else p() { echo "$1"; }; fi
+          export SIMCENTER_WORKDIR=$(p "$RUNNER_TEMP/runs/launch")
+          export QGIS_CUSTOM_CONFIG_PATH=$(p "$RUNNER_TEMP/qgis/launch")
+          mkdir -p "$SIMCENTER_WORKDIR" "$QGIS_CUSTOM_CONFIG_PATH"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmd //c "$R2D_APP" > "$SIMCENTER_WORKDIR/app.txt" 2>&1 &
+            pid=$!
+            sleep 60
+            if tasklist //FI "IMAGENAME eq R2D.exe" | grep -qi 'R2D.exe'; then
+              echo "R2D still running after 60 s"
+              taskkill //F //T //IM R2D.exe || true
+            else
+              rc=0; wait $pid || rc=$?
+              cat "$SIMCENTER_WORKDIR/app.txt"
+              echo "::error::R2D stopped by itself, exit code $rc"
+              exit 1
+            fi
+          else
+            "$R2D_APP" > "$SIMCENTER_WORKDIR/app.txt" 2>&1 &
+            pid=$!
+            sleep 60
+            if kill -0 $pid 2>/dev/null; then
+              echo "R2D still running after 60 s"
+              kill $pid
+            else
+              rc=0; wait $pid || rc=$?
+              cat "$SIMCENTER_WORKDIR/app.txt"
+              echo "::error::R2D stopped by itself, exit code $rc"
+              exit 1
+            fi
           fi
 
       - name: Build backend (macOS)
+        if: runner.os == 'macOS'
         working-directory: SimCenterBackendApplications
         run: |
           brew install libomp
           bash ./makeMac.sh
+
+      # LAPACK for nataf_gsa: MKL from PyPI instead of a full Intel oneAPI install
+      - name: MKL for backend (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install mkl-devel
+          prefix=$(python -c 'import sys; print(sys.prefix)')
+          echo "MKLROOT=$prefix\\Library"   >> "$GITHUB_ENV"
+          echo "BLA_VENDOR=Intel10_64_dyn"   >> "$GITHUB_ENV"
+          echo "$prefix\\Library\\bin"     >> "$GITHUB_PATH"
+          ls "$prefix/Library/lib" | grep -i mkl_rt
+
+      - name: Build backend (Windows)
+        if: runner.os == 'Windows'
+        working-directory: SimCenterBackendApplications
+        shell: cmd
+        run: call makeWIN.bat
 
       - name: Python packages for the workflow
         run: python -m pip install "nheri-simcenter[r2d]>=0.9.52"
@@ -172,11 +252,27 @@ jobs:
         env:
           EXAMPLE_TIMEOUT: 600   # seconds allowed for each example run
         run: |
-          export SIMCENTER_BACKEND="$GITHUB_WORKSPACE/SimCenterBackendApplications"
-          export SIMCENTER_PYTHON="$(python -c 'import sys; print(sys.executable)')"
-          EX_DIR="$GITHUB_WORKSPACE/R2DExamples"
-          APP="$GITHUB_WORKSPACE/R2DTool/build/R2D.app/Contents/MacOS/R2D"
+          if [ "$RUNNER_OS" = "Windows" ]; then p() { cygpath -m "$1"; }; else p() { echo "$1"; }; fi
+          export SIMCENTER_BACKEND=$(p "$GITHUB_WORKSPACE/SimCenterBackendApplications")
+          export SIMCENTER_PYTHON=$(p "$(python -c 'import sys; print(sys.executable)')")
+          EX_DIR=$(p "$GITHUB_WORKSPACE/R2DExamples")
+          RUNS=$(p "$RUNNER_TEMP/runs")
           COMPARE="$SIMCENTER_BACKEND/test/testR2D/compareR2DResults.py"
+
+          # run the app, stopped if it hangs: -t does not cover starting the app.
+          # exit code 142 (macOS, perl alarm) or 124 (Windows, timeout) if stopped
+          run_app() {
+            local limit=$((EXAMPLE_TIMEOUT + 120))
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              local rc=0
+              timeout -k 30 "$limit" cmd //c "$R2D_APP" "$@" || rc=$?
+              # stopping cmd does not stop R2D.exe, which it started
+              taskkill //F //T //IM R2D.exe > /dev/null 2>&1 || true
+              return $rc
+            else
+              perl -e 'alarm shift; exec @ARGV or die' "$limit" "$R2D_APP" "$@"
+            fi
+          }
 
           LIST=$(tr -d '\r' < "$EX_DIR/ExamplesCI.txt" | sed -e 's/#.*//' -e '/^[[:space:]]*$/d')
           [ -n "$LIST" ] || { echo "::error::no examples in ExamplesCI.txt"; exit 1; }
@@ -186,20 +282,18 @@ jobs:
           # list read on fd 3 so the app cannot consume it from stdin
           while read -r ex opts <&3; do
             echo "::group::$ex"
-            export SIMCENTER_WORKDIR="$RUNNER_TEMP/runs/$ex"
-            export QGIS_CUSTOM_CONFIG_PATH="$RUNNER_TEMP/qgis/$ex"
+            export SIMCENTER_WORKDIR="$RUNS/$ex"
+            export QGIS_CUSTOM_CONFIG_PATH=$(p "$RUNNER_TEMP/qgis/$ex")
             mkdir -p "$SIMCENTER_WORKDIR" "$QGIS_CUSTOM_CONFIG_PATH"
             start=$SECONDS
 
-            # app exit code: 0 results, 1 no results (load/run failed), 3 timeout, 4 cannot write output.
-            # -t does not cover starting the app, so perl's alarm stops it if it hangs there (142)
+            # app exit code: 0 results, 1 no results (load/run failed), 3 timeout, 4 cannot write output
             rc=0
-            perl -e 'alarm shift; exec @ARGV or die' $((EXAMPLE_TIMEOUT + 120)) \
-              "$APP" -t "$EXAMPLE_TIMEOUT" -o "$SIMCENTER_WORKDIR/run.json" "$EX_DIR/$ex/input.json" || rc=$?
+            run_app -t "$EXAMPLE_TIMEOUT" -o "$SIMCENTER_WORKDIR/run.json" "$EX_DIR/$ex/input.json" || rc=$?
             echo "$ex: app exit code $rc after $((SECONDS - start)) s"
 
             results="$SIMCENTER_WORKDIR/LocalWorkDir/tmp.SimCenter/Results"
-            if [ "$rc" = 3 ] || [ "$rc" = 142 ]; then
+            if [ "$rc" = 3 ] || [ "$rc" = 142 ] || [ "$rc" = 124 ]; then
               msg="run did not finish in time"
             elif [ "$rc" != 0 ]; then
               msg="run produced no results (app exit code $rc)"
@@ -224,7 +318,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: R2D-examples-macOS
+          name: R2D-examples-${{ runner.os }}
           path: ${{ runner.temp }}/runs
           retention-days: 7
           if-no-files-found: ignore
