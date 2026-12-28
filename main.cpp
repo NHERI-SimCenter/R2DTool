@@ -52,6 +52,7 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QObject>
 #include <QOpenGLWidget>
 #include <QPointer>
@@ -64,6 +65,10 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 
 #include "qgsapplication.h"
 #include <Utils/FileOperations.h>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 #include <Utils/SimCenterConfigFile.h>
 
 static QString logFilePath;
@@ -147,6 +152,24 @@ int main(int argc, char *argv[])
     // download others when needed. Users can turn this off by setting PROJ_NETWORK=OFF
     if (!qEnvironmentVariableIsSet("PROJ_NETWORK"))
         qputenv("PROJ_NETWORK", "ON");
+
+#ifdef Q_OS_WIN
+    // The Windows download has the PROJ and GDAL data in share next to R2D.exe, and on Windows
+    // QGIS does not tell PROJ and GDAL where it is. Set it before QgsApplication starts PROJ,
+    // also over any PROJ_DATA set for another program. A build run with runR2D.bat has no share
+    // folder, it uses the OSGeo4W settings.
+    {
+        wchar_t exePath[MAX_PATH];
+        DWORD length = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        if (length > 0 && length < MAX_PATH) {
+            QString shareDir = QFileInfo(QString::fromWCharArray(exePath, length)).absolutePath() + "/share";
+            if (QDir(shareDir + "/proj").exists())
+                qputenv("PROJ_DATA", QDir::toNativeSeparators(shareDir + "/proj").toUtf8());
+            if (QDir(shareDir + "/gdal").exists())
+                qputenv("GDAL_DATA", QDir::toNativeSeparators(shareDir + "/gdal").toUtf8());
+        }
+    }
+#endif
 
     // Start the Application
     QgsApplication a( argc, argv, true );
