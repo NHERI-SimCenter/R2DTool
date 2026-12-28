@@ -42,7 +42,7 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 #include <QJsonObject>
 #include <QLineEdit>
 
-#include <Algorithm>
+#include <algorithm>
 
 IntensityMeasure::IntensityMeasure(QWidget *parent) : SimCenterAppWidget(parent)
 {
